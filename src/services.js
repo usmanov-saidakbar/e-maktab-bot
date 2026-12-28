@@ -17,8 +17,8 @@ const classNames = (table, key, id) =>
 
 /** Students a homework is for, plus anyone who answered and has since changed class. */
 export function homeworkRoster(homeworkId) {
-  return all(`SELECT st.id AS student_id, st.name, c.name AS class, su.id AS submission_id, su.status, su.submitted_at,
-      su.grade, su.comment, su.note
+  return all(`SELECT st.id AS student_id, st.name, c.name AS class, st.status AS account, su.id AS submission_id, su.status,
+      su.submitted_at, su.grade, su.comment, su.note
     FROM students st
     LEFT JOIN classes c ON c.id=st.class_id
     LEFT JOIN submissions su ON su.student_id=st.id AND su.homework_id=?
@@ -28,17 +28,28 @@ export function homeworkRoster(homeworkId) {
 }
 
 export function listHomework(t) {
-  const rows = all(`SELECT h.*, s.name AS subject, tc.name AS teacher FROM homework h
+  const mine = isRoot(t) ? '1' : `h.teacher_id=${Number(t.id)}`;
+  const classes = Map.groupBy(all(`SELECT hc.homework_id, c.id, c.name,
+      (SELECT COUNT(*) FROM students st WHERE st.class_id=c.id AND st.status IN ('active','invited')) AS students
+    FROM homework_classes hc JOIN homework h ON h.id=hc.homework_id JOIN classes c ON c.id=hc.class_id
+    WHERE ${mine} ORDER BY c.grade, c.name`), (r) => r.homework_id);
+  // The same people as in homeworkRoster, counted in one pass.
+  const answers = new Map(all(`SELECT su.homework_id, SUM(su.status IN ('submitted','graded')) AS submitted, SUM(su.status='submitted') AS to_grade,
+      SUM(hc.class_id IS NULL OR st.status NOT IN ('active','invited')) AS others
+    FROM submissions su JOIN homework h ON h.id=su.homework_id JOIN students st ON st.id=su.student_id
+    LEFT JOIN homework_classes hc ON hc.homework_id=su.homework_id AND hc.class_id=st.class_id
+    WHERE ${mine} GROUP BY su.homework_id`).map((r) => [r.homework_id, r]));
+  return all(`SELECT h.*, s.name AS subject, tc.name AS teacher FROM homework h
     JOIN subjects s ON s.id=h.subject_id JOIN teachers tc ON tc.id=h.teacher_id
-    ${isRoot(t) ? '' : 'WHERE h.teacher_id=' + Number(t.id)} ORDER BY h.id DESC`);
-  return rows.map((h) => {
-    const roster = homeworkRoster(h.id);
+    WHERE ${mine} ORDER BY h.id DESC`).map((h) => {
+    const list = classes.get(h.id) || [];
+    const a = answers.get(h.id) || { submitted: 0, to_grade: 0, others: 0 };
     return {
       ...h,
-      classes: classNames('homework_classes', 'homework_id', h.id),
-      total: roster.length,
-      submitted: roster.filter((r) => r.status === 'submitted' || r.status === 'graded').length,
-      to_grade: roster.filter((r) => r.status === 'submitted').length,
+      classes: list.map(({ id, name }) => ({ id, name })),
+      total: list.reduce((n, c) => n + c.students, 0) + a.others,
+      submitted: a.submitted,
+      to_grade: a.to_grade,
     };
   });
 }
