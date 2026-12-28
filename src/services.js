@@ -63,12 +63,14 @@ export async function createHomework(t, body, files = []) {
   if (!classIds.length) fail(400, 'class_required');
   assertTeaches(t, subjectId, classIds);
   if (!files.length && !text(body.description)) fail(400, 'file_or_text_required');
+  const due = dateOrNull(body.due_at);
+  if (due && due < now()) fail(400, 'due_in_past');
 
   const saved = [];
   for (const f of files) saved.push(await saveFile(f.buffer, f.name));
   const id = tx(() => {
     const hwId = insert('INSERT INTO homework(teacher_id,title,description,subject_id,due_at,created_at) VALUES(?,?,?,?,?,?)',
-      t.id, title, text(body.description, 2000), subjectId, dateOrNull(body.due_at), now());
+      t.id, title, text(body.description, 2000), subjectId, due, now());
     for (const c of classIds) run('INSERT INTO homework_classes VALUES(?,?)', hwId, c);
     for (const f of saved) run('INSERT INTO homework_files(homework_id,path,name,mime,size) VALUES(?,?,?,?,?)', hwId, f.path, f.name, f.mime, f.size);
     return hwId;
@@ -138,16 +140,17 @@ export function createTest(t, body) {
 
 export function updateTest(t, id, body) {
   const test = owned(t, 'tests', id);
+  // Somebody started while the teacher was editing: say so instead of dropping the changes.
+  if (body.questions && hasStarted(test.id)) fail(409, 'test_locked');
   const values = testFields(t, body);
   const sent = all('SELECT class_id FROM test_classes WHERE test_id=?', test.id);
   if (sent.length) {
     assertTeaches(t, values[1], sent.map((r) => r.class_id));
-    if (body.questions && !hasStarted(test.id) && questionProblems(body.questions).length) fail(400, 'test_has_problems');
+    if (body.questions && questionProblems(body.questions).length) fail(400, 'test_has_problems');
   }
   tx(() => {
     run('UPDATE tests SET title=?, subject_id=?, time_limit_min=?, show_result=? WHERE id=?', ...values, test.id);
-    // Once somebody has started, the questions are frozen so scores stay comparable.
-    if (body.questions && !hasStarted(test.id)) saveQuestions(test.id, body.questions);
+    if (body.questions) saveQuestions(test.id, body.questions);
   });
 }
 
