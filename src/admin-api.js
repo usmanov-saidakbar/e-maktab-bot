@@ -103,8 +103,9 @@ function inviteStudent(t, { name, phone, class_id }) {
   if (!number) fail(400, 'bad_phone');
   assertClass(t, class_id);
   if (get('SELECT 1 FROM students WHERE phone=?', number)) fail(409, 'phone_exists');
-  return insert("INSERT INTO students(phone,name,class_id,status,created_at) VALUES(?,?,?,'invited',?)",
-    number, text(name, 80), Number(class_id), now());
+  const at = now();
+  return insert("INSERT INTO students(phone,name,class_id,status,created_at,class_since) VALUES(?,?,?,'invited',?,?)",
+    number, text(name, 80), Number(class_id), at, at);
 }
 
 api.get('/students', (req, res) => res.json(studentsWithStats(req.teacher)));
@@ -151,7 +152,8 @@ api.patch('/students/:id', (req, res) => {
     if (!isRoot(req.teacher) && !(s.status === 'pending' && status === 'active')) fail(403, 'forbidden');
     if (status === 'active' && !s.tg_id) status = 'invited';
   }
-  run('UPDATE students SET name=?, class_id=?, status=? WHERE id=?', name, classId, status, s.id);
+  run('UPDATE students SET name=?, class_id=?, status=?, class_since=? WHERE id=?',
+    name, classId, status, classId === s.class_id ? s.class_since : now(), s.id);
   if (s.status === 'pending' && status === 'active') notifyApproved(s);
   res.json({ ok: true });
 });

@@ -105,8 +105,9 @@ async function onRegistration(msg, state) {
     const known = get('SELECT * FROM students WHERE phone=?', phone);
     if (known) {
       // Added by a teacher, or the same number on a new Telegram account.
-      run("UPDATE students SET tg_id=?, username=?, status=CASE status WHEN 'invited' THEN 'active' ELSE status END WHERE id=?",
-        tgId, msg.from.username ?? null, known.id);
+      run(`UPDATE students SET tg_id=?, username=?, class_since=CASE status WHEN 'invited' THEN ? ELSE class_since END,
+           status=CASE status WHEN 'invited' THEN 'active' ELSE status END WHERE id=?`,
+        tgId, msg.from.username ?? null, now(), known.id);
       saveState(tgId, {});
       return welcome(tgId);
     }
@@ -146,8 +147,9 @@ async function onCallback(query) {
     const cls = get('SELECT * FROM classes WHERE id=?', Number(value));
     if (!cls) return askClass(tgId);
     const status = getSetting('require_approval') === '1' ? 'pending' : 'active';
-    run('INSERT INTO students(tg_id,username,phone,name,class_id,status,created_at) VALUES(?,?,?,?,?,?,?)',
-      tgId, state.username, state.phone, state.name, cls.id, status, now());
+    const at = now();
+    run('INSERT INTO students(tg_id,username,phone,name,class_id,status,created_at,class_since) VALUES(?,?,?,?,?,?,?,?)',
+      tgId, state.username, state.phone, state.name, cls.id, status, at, at);
     saveState(tgId, {});
     return welcome(tgId);
   }

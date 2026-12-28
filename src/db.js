@@ -122,6 +122,25 @@ CREATE TABLE IF NOT EXISTS attempts (
   UNIQUE (test_id, student_id));
 `);
 
+// When the student joined their class: work that was due before that is not held against them.
+if (!db.prepare("SELECT 1 FROM pragma_table_info('students') WHERE name='class_since'").get()) {
+  db.exec('ALTER TABLE students ADD COLUMN class_since TEXT; UPDATE students SET class_since=created_at;');
+}
+
+db.exec(`
+CREATE INDEX IF NOT EXISTS students_class ON students(class_id);
+CREATE INDEX IF NOT EXISTS homework_classes_class ON homework_classes(class_id);
+CREATE INDEX IF NOT EXISTS homework_files_homework ON homework_files(homework_id);
+CREATE INDEX IF NOT EXISTS submissions_student ON submissions(student_id);
+CREATE INDEX IF NOT EXISTS submissions_status ON submissions(status, submitted_at);
+CREATE INDEX IF NOT EXISTS answer_messages_submission ON answer_messages(submission_id);
+CREATE INDEX IF NOT EXISTS answer_messages_file ON answer_messages(file_id);
+CREATE INDEX IF NOT EXISTS questions_test ON questions(test_id);
+CREATE INDEX IF NOT EXISTS test_classes_class ON test_classes(class_id);
+CREATE INDEX IF NOT EXISTS attempts_student ON attempts(student_id);
+CREATE INDEX IF NOT EXISTS attempts_open ON attempts(started_at) WHERE finished_at IS NULL;
+`);
+
 export const now = () => new Date().toISOString();
 export const all = (sql, ...args) => db.prepare(sql).all(...args);
 export const get = (sql, ...args) => db.prepare(sql).get(...args);
