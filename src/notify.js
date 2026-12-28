@@ -29,11 +29,17 @@ export function homeworkText(hw) {
   ].filter(Boolean).join('\n');
 }
 
+const homeworkFiles = (homeworkId) => all('SELECT id FROM homework_files WHERE homework_id=? ORDER BY id', homeworkId);
+
+async function sendHomeworkFile(chatId, id) {
+  const f = get('SELECT * FROM homework_files WHERE id=?', id);
+  if (!f) return; // deleted while waiting in the queue
+  const fileId = await sendFile(chatId, { filePath: fullPath(f.path), name: f.name, fileId: f.tg_file_id });
+  if (fileId && !f.tg_file_id) run('UPDATE homework_files SET tg_file_id=? WHERE id=?', fileId, f.id);
+}
+
 export async function sendHomeworkFiles(chatId, homeworkId) {
-  for (const f of all('SELECT * FROM homework_files WHERE homework_id=? ORDER BY id', homeworkId)) {
-    const fileId = await sendFile(chatId, { filePath: fullPath(f.path), name: f.name, fileId: f.tg_file_id });
-    if (fileId && !f.tg_file_id) run('UPDATE homework_files SET tg_file_id=? WHERE id=?', fileId, f.id);
-  }
+  for (const f of homeworkFiles(homeworkId)) await sendHomeworkFile(chatId, f.id);
 }
 
 const answerButton = (homeworkId) => ({
@@ -42,11 +48,10 @@ const answerButton = (homeworkId) => ({
 
 export function notifyHomework(homeworkId, students, headerKey = 'newHomework') {
   const hw = homeworkInfo(homeworkId);
+  const files = homeworkFiles(homeworkId);
   for (const s of students) {
-    enqueue(async () => {
-      await send(s.tg_id, `${t(headerKey)}\n\n${homeworkText(hw)}`, answerButton(hw.id));
-      await sendHomeworkFiles(s.tg_id, hw.id);
-    });
+    enqueue(() => send(s.tg_id, `${t(headerKey)}\n\n${homeworkText(hw)}`, answerButton(hw.id)));
+    for (const f of files) enqueue(() => sendHomeworkFile(s.tg_id, f.id));
   }
 }
 

@@ -4,7 +4,23 @@ import { config } from './config.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+export const retryOptions = { callMs: 1000, queueMs: 15_000, queueTries: 20 }; // the queue waits out ~5 minutes
+
+// No code: the request never reached Telegram. A timeout has one, and is not repeated: it may have been delivered.
+const isTemporary = (err) => !err.code || err.code >= 500;
+
 export async function api(method, params = {}, { signal } = {}) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await call(method, params, signal);
+    } catch (err) {
+      if (signal || attempt >= 3 || !isTemporary(err)) throw err;
+      await sleep(retryOptions.callMs * attempt);
+    }
+  }
+}
+
+async function call(method, params, signal) {
   const url = `${config.telegramApi}/bot${config.botToken}/${method}`;
   for (let attempt = 0; ; attempt++) {
     let body;
@@ -15,7 +31,7 @@ export async function api(method, params = {}, { signal } = {}) {
       headers = { 'content-type': 'application/json' };
     }
     const res = await fetch(url, { method: 'POST', body, headers, signal: signal ?? AbortSignal.timeout(120_000) });
-    const json = await res.json();
+    const json = await res.json().catch(() => ({ error_code: res.status, description: 'not a Telegram answer' }));
     if (json.ok) return json.result;
     if (json.error_code === 429 && attempt < 4) {
       await sleep(((json.parameters?.retry_after ?? 1) + 0.5) * 1000);
@@ -39,6 +55,7 @@ export async function sendFile(chatId, { filePath, name, fileId }) {
   const form = new FormData();
   form.set('chat_id', String(chatId));
   form.set('document', new Blob([await readFile(filePath)]), name);
+  form.set('disable_content_type_detection', 'true'); // otherwise audio and video come back without a document id
   const msg = await api('sendDocument', form);
   return msg.document?.file_id;
 }
@@ -54,17 +71,28 @@ export async function downloadFile(fileId) {
 
 // Mass messages go through one queue, ~20 per second, so Telegram doesn't throttle the bot.
 let queue = Promise.resolve();
+let waiting = 0;
+
+async function deliver(job) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await job();
+    } catch (err) {
+      if (err.code === 403) return; // the student blocked the bot; nothing to do
+      if (!isTemporary(err) || attempt >= retryOptions.queueTries) return console.error('not delivered:', err.message);
+      await sleep(retryOptions.queueMs);
+    }
+  }
+}
+
+/** One job = one message, so a retry never repeats a message that already arrived. */
 export function enqueue(job) {
-  queue = queue
-    .then(job)
-    .catch((err) => {
-      // 403 = the student blocked the bot; nothing to do.
-      if (err.code !== 403) console.error(err.message);
-    })
-    .then(() => sleep(50));
+  waiting++;
+  queue = queue.then(() => deliver(job)).then(() => sleep(50)).finally(() => waiting--);
   return queue;
 }
 export const flushQueue = () => queue;
+export const queueLength = () => waiting;
 
 export async function startPolling(handle, signal) {
   let offset = 0;
