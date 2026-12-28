@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="uz">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Test</title>
+  <link rel="stylesheet" href="/assets/style.css">
+  <style>
+    .wrap { max-width: 680px; margin: 0 auto; padding: 14px; }
+    .top { position: sticky; top: 0; z-index: 5; background: var(--card); border-bottom: 1px solid var(--line); padding: 10px 14px; }
+    .top .row { max-width: 680px; margin: 0 auto; }
+    .choice { display: flex; gap: 10px; align-items: flex-start; padding: 12px; border: 1px solid var(--line); border-radius: 10px; margin-top: 8px; cursor: pointer; }
+    .choice:has(input:checked) { border-color: var(--accent); background: var(--soft); }
+    .choice input { margin-top: 3px; }
+    .q { white-space: pre-wrap; font-weight: 600; }
+    .big { width: 100%; padding: 14px; }
+    input[type=text] { width: 100%; margin-top: 8px; padding: 12px; }
+    .score { font-size: 44px; font-weight: 700; }
+    .center { text-align: center; }
+  </style>
+</head>
+<body>
+  <div id="app"></div>
+  <div id="toast" role="status"></div>
+  <script type="module" src="/assets/test/test.js"></script>
+</body>
+</html>
