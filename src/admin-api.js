@@ -9,7 +9,7 @@ import {
 } from './auth.js';
 import { removeFiles, fullPath } from './files.js';
 import { mergeToPdf } from './pdf.js';
-import { loadQuestions, questionProblems } from './quiz.js';
+import { loadQuestions, questionProblems, deadlineOf, sumPoints } from './quiz.js';
 import { extractText, parseTest, templateDocx } from './testimport.js';
 import { overview, studentsWithStats, studentDetail } from './stats.js';
 import { notifyHomework, notifyGrade, notifyApproved } from './notify.js';
@@ -318,7 +318,7 @@ api.post('/attempts/:id/points', (req, res) => {
   if (!q || !(points >= 0 && points <= q.points)) fail(400, 'bad_points');
   const awarded = { ...JSON.parse(attempt.awarded), [q.id]: points };
   run('UPDATE attempts SET awarded=?, score=? WHERE id=?',
-    JSON.stringify(awarded), Object.values(awarded).reduce((a, b) => a + b, 0), attempt.id);
+    JSON.stringify(awarded), sumPoints(Object.values(awarded)), attempt.id);
   res.json({ ok: true });
 });
 

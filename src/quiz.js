@@ -62,6 +62,8 @@ export function scoreQuestion(q, answer) {
   return given.length === q.correct.length && q.correct.every((i) => given.includes(i)) ? q.points : 0;
 }
 
+export const sumPoints = (list) => Math.round(list.reduce((a, b) => a + b, 0) * 100) / 100;
+
 /** The moment this attempt closes (ms), or null if it never does. */
 export function deadlineOf(attempt) {
   const test = get('SELECT time_limit_min FROM tests WHERE id=?', attempt.test_id);
@@ -81,8 +83,8 @@ export function finishAttempt(attemptId) {
   const answers = JSON.parse(attempt.answers);
   const awarded = {};
   for (const q of questions) awarded[q.id] = scoreQuestion(q, answers[q.id]);
-  const score = Object.values(awarded).reduce((a, b) => a + b, 0);
-  const max = questions.reduce((a, q) => a + q.points, 0);
+  const score = sumPoints(Object.values(awarded));
+  const max = sumPoints(questions.map((q) => q.points));
   run('UPDATE attempts SET finished_at=?, awarded=?, score=?, max_score=? WHERE id=?',
     now(), JSON.stringify(awarded), score, max, attemptId);
   return get('SELECT * FROM attempts WHERE id=?', attemptId);
