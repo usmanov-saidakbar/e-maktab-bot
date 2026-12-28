@@ -77,6 +77,13 @@ CREATE TABLE IF NOT EXISTS submission_files (
   path TEXT NOT NULL, name TEXT NOT NULL, mime TEXT NOT NULL, size INTEGER NOT NULL,
   tg_unique_id TEXT,
   UNIQUE (submission_id, tg_unique_id));
+-- One row per chat message that added something to an answer, so it can be taken back.
+CREATE TABLE IF NOT EXISTS answer_messages (
+  id INTEGER PRIMARY KEY,
+  submission_id INTEGER NOT NULL REFERENCES submissions(id) ON DELETE CASCADE,
+  message_id INTEGER,
+  file_id INTEGER REFERENCES submission_files(id) ON DELETE CASCADE,
+  note TEXT NOT NULL DEFAULT '');
 
 CREATE TABLE IF NOT EXISTS tests (
   id INTEGER PRIMARY KEY,
