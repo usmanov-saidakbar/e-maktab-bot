@@ -1,6 +1,6 @@
 // Panel texts. The key is the English phrase (or an error code), the value is what the teacher sees.
 // The server imports this too, to explain errors to Claude in Uzbek.
-const WORDS = {
+export const WORDS = {
   "School homework": "Maktab vazifalari",
   "Login": "Login",
   "Password": "Parol",

@@ -13,9 +13,11 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
 
 const sent = []; // everything the bot sent: {method, ...params}
 const telegramFiles = new Map();
+let networkDown = 0; // how many of the next requests never get an answer
 const fake = http.createServer(async (req, res) => {
   const chunks = [];
   for await (const c of req) chunks.push(c);
+  if (networkDown > 0) { networkDown--; return req.socket.destroy(); }
   const body = Buffer.concat(chunks);
   if (req.url.startsWith('/file/')) return res.end(telegramFiles.get(req.url.split('/').pop()) ?? PNG);
   const method = req.url.split('/').pop();
@@ -47,6 +49,7 @@ before(async () => {
   database = await import('../src/db.js');
   telegram = await import('../src/telegram.js');
   bot.botOptions.replyDelayMs = 20;
+  if (telegram.retryOptions) Object.assign(telegram.retryOptions, { callMs: 1, queueMs: 5 });
   syncRootAccount();
   server = createApp().listen(0, '127.0.0.1');
   await new Promise((r) => server.once('listening', r));
@@ -386,3 +389,151 @@ for (const mode of ['legacy', 'auto']) {
     assert.equal((await web(null, `/mcp/${token}`, { method: 'POST', body: {} })).status, 401);
   });
 }
+
+// ---- Faults found in the audit of December 2026 ----
+
+const newHomework = async (extra = {}) => {
+  const body = new FormData();
+  for (const [key, value] of Object.entries({ title: 'Sinov', subject_id: math, description: 'x', class_ids: class5, ...extra })) body.set(key, value);
+  return web(teacher, '/api/admin/homework', { method: 'POST', body });
+};
+const newTest = async (questions) =>
+  (await web(teacher, '/api/admin/tests', { method: 'POST', body: { title: 'Sinov testi', subject_id: math, questions } })).data.id;
+const sendTo5 = (id, due_at) => web(teacher, `/api/admin/tests/${id}/send`, { method: 'POST', body: { class_ids: [class5], due_at } });
+const ONE = [{ type: 'single', text: '1+1?', options: ['2', '3'], correct: [0], points: 1 }];
+const linkOf = (testId, tgId) => `/api/t/${database.get(
+  'SELECT token FROM attempts WHERE test_id=? AND student_id=(SELECT id FROM students WHERE tg_id=?)', testId, tgId).token}`;
+
+test('buttons of a deleted homework still answer the student', async () => {
+  const { id } = (await newHomework()).data;
+  await web(teacher, `/api/admin/homework/${id}`, { method: 'DELETE' });
+  for (const action of ['hw', 'collect', 'pick', 'submit']) {
+    const from = sent.length;
+    await press(STUDENT5, `${action}:${id}`);
+    assert.match(textsTo(STUDENT5, from).find((x) => x !== 'answerCallbackQuery') ?? '', /o‘chirilgan/, action);
+  }
+});
+
+test('leaving an answer without handing it in is said out loud', async () => {
+  const { id } = (await newHomework({ title: 'Unutilgan' })).data;
+  await settle();
+  await press(STUDENT5, `collect:${id}`);
+  await photo(STUDENT5, 'forgotten');
+  const from = sent.length;
+  await say(STUDENT5, { text: '⬅️ Orqaga' });
+  await settle();
+  assert.match(textsTo(STUDENT5, from).at(-1), /TOPSHIRILMADI/);
+  assert.ok(!textsTo(STUDENT5, from).some((x) => /Saqlandi/.test(x)), 'no "press Done" after leaving');
+  await press(STUDENT5, `submit:${id}`);
+  assert.match(textsTo(STUDENT5).at(-1), /topshirildi/);
+  const row = (await web(teacher, `/api/admin/homework/${id}`)).data.students.find((s) => s.name === 'Ali Valiyev');
+  assert.equal(row.status, 'submitted');
+});
+
+test('files sent before choosing a homework survive a look at the menu', async () => {
+  const { id } = (await newHomework({ title: 'Kech tanlangan' })).data;
+  await settle();
+  await photo(STUDENT5, 'kept');
+  await say(STUDENT5, { text: '📚 Uy vazifalari' });
+  await press(STUDENT5, `pick:${id}`);
+  assert.match(textsTo(STUDENT5).at(-1), /Jami fayllar: 1/);
+  await say(STUDENT5, { text: '✅ Tayyor' });
+});
+
+test('a student who joins later is not blamed for old deadlines', async () => {
+  const { id } = (await newHomework({ title: 'Eski vazifa' })).data;
+  database.run('UPDATE homework SET due_at=?, created_at=? WHERE id=?', '2026-01-10T00:00:00.000Z', '2026-01-01T00:00:00.000Z', id);
+  await register(503, '+998901234500', 'Yangi O‘quvchi', class5);
+  const joined = (await web(root, '/api/admin/students')).data.find((s) => s.name === 'Yangi O‘quvchi');
+  assert.equal(joined.missed, 0);
+  database.run('UPDATE homework SET due_at=? WHERE id=?', new Date(Date.now() - 1000).toISOString(), id);
+  database.run("UPDATE students SET class_since='2026-01-01T00:00:00.000Z' WHERE tg_id=503");
+  assert.equal((await web(root, '/api/admin/students')).data.find((s) => s.name === 'Yangi O‘quvchi').missed, 1);
+  await web(root, `/api/admin/students/${joined.id}`, { method: 'DELETE' });
+});
+
+test('a network failure does not lose a message', async () => {
+  const from = sent.length;
+  networkDown = 7;
+  await newHomework({ title: 'Internet uzildi' });
+  await settle();
+  const arrived = textsTo(STUDENT5, from).filter((x) => /Internet uzildi/.test(x));
+  assert.equal(networkDown, 0);
+  assert.equal(arrived.length, 1);
+});
+
+test('edits to a test that a student has just started are refused, not dropped', async () => {
+  const id = await newTest(ONE);
+  await sendTo5(id);
+  await web(null, `${linkOf(id, STUDENT5)}/start`, { method: 'POST' });
+  const saved = await web(teacher, `/api/admin/tests/${id}`, { method: 'PUT', body: { title: 'Sinov testi', subject_id: math, questions: ONE } });
+  assert.deepEqual([saved.status, saved.data.error], [409, 'test_locked']);
+});
+
+test('sending again counts only students who get the link, and a retake is announced', async () => {
+  const id = await newTest([0.1, 0.2].map((points) => ({ ...ONE[0], points })));
+  assert.equal((await sendTo5(id)).data.notified, 2);
+  const link = linkOf(id, STUDENT5);
+  const { questions } = (await web(null, `${link}/start`, { method: 'POST' })).data;
+  const done = (await web(null, `${link}/finish`, { method: 'POST', body: { answers: Object.fromEntries(questions.map((q) => [q.id, [0]])) } })).data;
+  assert.deepEqual(done.result, { score: 0.3, max: 0.3 });
+  assert.equal((await sendTo5(id)).data.notified, 1);
+
+  const attempt = database.get('SELECT id FROM attempts WHERE test_id=? AND finished_at IS NOT NULL', id).id;
+  await settle();
+  assert.equal((await web(teacher, `/api/admin/attempts/${attempt}/reset`, { method: 'POST' })).data.closed, false);
+  await settle();
+  assert.match(textsTo(STUDENT5).at(-1), /qayta yechishingiz mumkin/);
+  database.run('UPDATE test_classes SET due_at=? WHERE test_id=?', new Date(Date.now() - 1000).toISOString(), id);
+  assert.equal((await web(teacher, `/api/admin/attempts/${attempt}/reset`, { method: 'POST' })).data.closed, true, 'the teacher learns the deadline has passed');
+});
+
+test('a deadline in the past is refused', async () => {
+  assert.equal((await newHomework({ due_at: '2020-01-01T00:00:00Z' })).data.error, 'due_in_past');
+});
+
+test('a comment without a grade reaches the student', async () => {
+  const { id } = (await newHomework({ title: 'Izohli' })).data;
+  await press(STUDENT5, `collect:${id}`);
+  await say(STUDENT5, { text: 'javob' });
+  await say(STUDENT5, { text: '✅ Tayyor' });
+  const row = (await web(teacher, `/api/admin/homework/${id}`)).data.students.find((s) => s.name === 'Ali Valiyev');
+  await web(teacher, `/api/admin/submissions/${row.submission_id}`, { method: 'PATCH', body: { grade: null, comment: '2-misolni qayta ishlang' } });
+  await settle();
+  assert.match(textsTo(STUDENT5).at(-1), /2-misolni qayta ishlang/);
+});
+
+test('guessing one login does not lock out the others', async () => {
+  const tryLogin = (username) => web(null, '/api/admin/login', { method: 'POST', body: { username, password: 'wrong' } });
+  for (let i = 0; i < 10; i++) assert.equal((await tryLogin('sardor')).status, 401);
+  assert.equal((await tryLogin('sardor')).status, 429);
+  await signIn('dilnoza', 'teacher-pass');
+});
+
+test('broken requests are answered as such, not as server errors', async () => {
+  assert.equal((await web(teacher, '/api/admin/password', { method: 'POST' })).status, 400);
+  assert.equal((await web(null, '/t/%E0%A4%A', { raw: true })).status, 400);
+  const body = new FormData();
+  body.set('unexpected', new Blob(['x']), 'x.txt');
+  assert.equal((await web(teacher, '/api/admin/homework', { method: 'POST', body })).status, 400);
+});
+
+test('a photo taken sideways is turned upright in the PDF', async () => {
+  const { jpegRotation } = await import('../src/pdf.js');
+  const exif = (orientation) => Buffer.concat([
+    Buffer.from([0xff, 0xd8, 0xff, 0xe1, 0, 34]), Buffer.from('Exif\0\0MM\0*\0\0\0\x08\0\x01', 'latin1'),
+    Buffer.from([0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, orientation, 0, 0, 0, 0, 0, 0, 0xff, 0xda]),
+  ]);
+  assert.deepEqual([1, 3, 6, 8].map((o) => jpegRotation(exif(o))), [0, 180, 90, 270]);
+  assert.equal(jpegRotation(Buffer.from([0xff, 0xd8, 0xff])), 0);
+});
+
+test('every text in the panel has an Uzbek translation', async () => {
+  const { WORDS } = await import('../public/admin/i18n.js');
+  const { readFileSync, readdirSync } = await import('node:fs');
+  const read = (dir) => readdirSync(new URL(dir, import.meta.url)).filter((f) => f.endsWith('.js')).map((f) => readFileSync(new URL(dir + f, import.meta.url), 'utf8')).join('\n');
+  const used = [...read('../public/admin/').matchAll(/\bT\(\s*'((?:[^'\\]|\\.)+)'/g)].map((m) => m[1]);
+  const errors = [...read('../src/').matchAll(/fail\(\d+, '(\w+)'/g)].map((m) => m[1]).filter((c) => !['bad_link', 'blocked', 'not_for_your_class', 'already_finished', 'not_started', 'closed'].includes(c));
+  assert.ok(used.length > 100);
+  assert.deepEqual([...new Set([...used, ...errors])].filter((k) => !(k in WORDS)), []);
+});
