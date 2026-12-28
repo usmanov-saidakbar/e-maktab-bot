@@ -29,8 +29,10 @@ const upload = multer({
 
 export const adminApi = express.Router();
 const api = adminApi;
-api.use(express.json({ limit: '1mb' }));
-
+api.use(express.json({ limit: '1mb' }), (req, res, next) => {
+  req.body ??= {}; // a request without a body
+  next();
+});
 
 /** Laid out for Excel with Uzbek or Russian settings: ";" between columns and a decimal comma (4.5 would become 4 May). */
 function csv(res, filename, rows) {
@@ -360,7 +362,7 @@ const accessList = (teacherId) => all('SELECT class_id, subject_id FROM teacher_
 
 function saveAccess(teacherId, access) {
   run('DELETE FROM teacher_access WHERE teacher_id=?', teacherId);
-  for (const a of access || []) {
+  for (const a of Array.isArray(access) ? access : []) {
     if (get('SELECT 1 FROM classes WHERE id=?', Number(a.class_id)) && get('SELECT 1 FROM subjects WHERE id=?', Number(a.subject_id)))
       run('INSERT OR IGNORE INTO teacher_access VALUES(?,?,?)', teacherId, Number(a.class_id), Number(a.subject_id));
   }
