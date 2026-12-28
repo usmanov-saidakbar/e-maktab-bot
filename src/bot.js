@@ -131,7 +131,8 @@ async function onRegistration(msg, state) {
 
   if (state.step === 'name') {
     const name = msg.text?.trim().replace(/\s+/g, ' ');
-    if (!name || name.startsWith('/') || name.length < 3 || name.length > 80) return send(tgId, t('badName'));
+    // Two words made of letters: teachers cannot tell five students called "Ali" apart.
+    if (!name || name.length > 80 || !/^\p{L}[\p{L}\p{M}.'‘’ʻʼ`-]*( [\p{L}\p{M}.'‘’ʻʼ`-]+)+$/u.test(name)) return send(tgId, t('badName'));
     saveState(tgId, { ...state, step: 'class', name, username: msg.from.username ?? null });
     return askClass(tgId);
   }

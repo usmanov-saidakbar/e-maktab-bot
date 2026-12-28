@@ -4,7 +4,7 @@ const S = {
   sharePhone: '📱 Telefon raqamimni yuborish',
   ownPhone: 'Iltimos, tugmani bosib o‘zingizning raqamingizni yuboring.',
   askName: 'Ism va familiyangizni yozing:',
-  badName: 'Ism va familiyangizni to‘liq yozing.',
+  badName: 'Ism va familiyangizni to‘liq yozing, masalan: Ali Valiyev.',
   askClass: 'Sinfingizni tanlang:',
   registered: '✅ Ro‘yxatdan o‘tdingiz: {name}, {class}-sinf.',
   pending: '⏳ Arizangiz o‘qituvchiga yuborildi. Tasdiqlangach, xabar olasiz.',
