@@ -1,0 +1,366 @@
+// The student side of Telegram: registration, homework, answers and test links.
+import path from 'node:path';
+import { config } from './config.js';
+import { all, get, run, insert, now, getSetting } from './db.js';
+import { api, send, downloadFile } from './telegram.js';
+import { saveFile, removeFiles } from './files.js';
+import { t, buttonKey } from './i18n.js';
+import { ensureAttempt } from './quiz.js';
+import {
+  mainKeyboard, homeworkInfo, homeworkText, sendHomeworkFiles, testUrl, formatDate,
+} from './notify.js';
+
+const MAX_DOWNLOAD = 20 * 1024 * 1024; // Telegram's limit for bots
+
+export const botOptions = { replyDelayMs: 1200 };
+
+const loadState = (tgId) => JSON.parse(get('SELECT data FROM bot_state WHERE tg_id=?', tgId)?.data || '{}');
+const saveState = (tgId, state) =>
+  run('INSERT INTO bot_state(tg_id,data) VALUES(?,?) ON CONFLICT(tg_id) DO UPDATE SET data=excluded.data', tgId, JSON.stringify(state));
+
+const studentByTg = (tgId) =>
+  get('SELECT s.*, c.name AS class FROM students s LEFT JOIN classes c ON c.id=s.class_id WHERE s.tg_id=?', tgId);
+
+export function normalizePhone(value) {
+  let digits = String(value ?? '').replace(/\D/g, '').replace(/^00/, '');
+  if (digits.length === 9) digits = config.countryCode + digits;
+  return digits.length >= 10 ? `+${digits}` : null;
+}
+
+const inline = (rows) => ({ reply_markup: { inline_keyboard: rows } });
+const chunk = (list, size) => Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, (i + 1) * size));
+
+// Ten photos sent together should get one reply, not ten.
+const timers = new Map();
+function later(chatId, job) {
+  clearTimeout(timers.get(chatId));
+  timers.set(chatId, setTimeout(() => {
+    timers.delete(chatId);
+    job().catch((err) => console.error(err.message));
+  }, botOptions.replyDelayMs));
+}
+
+export async function handleUpdate(update) {
+  if (update.callback_query) return onCallback(update.callback_query);
+  const msg = update.message;
+  if (!msg || msg.chat.type !== 'private') return;
+  const tgId = msg.from.id;
+  const student = studentByTg(tgId);
+  const state = loadState(tgId);
+
+  if (!student) return msg.text?.startsWith('/start') ? startRegistration(tgId) : onRegistration(msg, state);
+  if (student.status === 'blocked') return send(tgId, t('blocked'), { reply_markup: { remove_keyboard: true } });
+  if (student.status === 'pending') return send(tgId, t('pending'), { reply_markup: { remove_keyboard: true } });
+
+  // The teacher may have deleted the homework while the student was answering it.
+  if (state.collect && !mine(student, state.collect)) {
+    saveState(tgId, {});
+    return send(tgId, t('homeworkGone'), { reply_markup: mainKeyboard() });
+  }
+
+  const file = fileIn(msg);
+  if (file) return onFile(student, state, file, msg.caption);
+
+  const key = buttonKey(msg.text);
+  if (state.collect) {
+    if (key === 'done') return finishCollect(student, state);
+    if (key === 'clear') return clearAnswer(student, state);
+    if (key === 'back') return leaveCollect(student);
+    if (!key && msg.text && !msg.text.startsWith('/')) return addNote(student, state, msg.text);
+  }
+  if (state.collect || state.pending) saveState(tgId, {});
+
+  if (key === 'homework' || msg.text === '/homework') return showSubjects(student);
+  if (key === 'tests' || msg.text === '/tests') return showTests(student);
+  if (key === 'profile') return send(tgId, t('profileText', student), { reply_markup: mainKeyboard() });
+  return send(tgId, t('menu'), { reply_markup: mainKeyboard() });
+}
+
+// ---- Registration ----
+
+const askPhone = (chatId) =>
+  send(chatId, t('askPhone'), {
+    reply_markup: { keyboard: [[{ text: t('sharePhone'), request_contact: true }]], resize_keyboard: true, one_time_keyboard: true },
+  });
+
+const askClass = (chatId) =>
+  send(chatId, t('askClass'),
+    inline(chunk(all('SELECT * FROM classes ORDER BY grade, name').map((c) => ({ text: c.name, callback_data: `class:${c.id}` })), 4)));
+
+function startRegistration(tgId) {
+  saveState(tgId, { step: 'phone' });
+  return askPhone(tgId);
+}
+
+async function onRegistration(msg, state) {
+  const tgId = msg.from.id;
+
+  if (state.step === 'phone') {
+    const contact = msg.contact;
+    const phone = contact && contact.user_id === tgId && normalizePhone(contact.phone_number);
+    if (!phone) {
+      await send(tgId, t('ownPhone'));
+      return askPhone(tgId);
+    }
+    const known = get('SELECT * FROM students WHERE phone=?', phone);
+    if (known) {
+      // Added by a teacher, or the same number on a new Telegram account.
+      run("UPDATE students SET tg_id=?, username=?, status=CASE status WHEN 'invited' THEN 'active' ELSE status END WHERE id=?",
+        tgId, msg.from.username ?? null, known.id);
+      saveState(tgId, {});
+      return welcome(tgId);
+    }
+    saveState(tgId, { step: 'name', phone });
+    return send(tgId, t('askName'), { reply_markup: { remove_keyboard: true } });
+  }
+
+  if (state.step === 'name') {
+    const name = msg.text?.trim().replace(/\s+/g, ' ');
+    if (!name || name.startsWith('/') || name.length < 3 || name.length > 80) return send(tgId, t('badName'));
+    saveState(tgId, { ...state, step: 'class', name, username: msg.from.username ?? null });
+    return askClass(tgId);
+  }
+
+  if (state.step === 'class') return askClass(tgId);
+  return startRegistration(tgId);
+}
+
+async function welcome(tgId) {
+  const s = studentByTg(tgId);
+  if (s.status === 'active') {
+    return send(tgId, t('registered', { name: s.name, class: s.class }), { reply_markup: mainKeyboard() });
+  }
+  return send(tgId, t(s.status === 'blocked' ? 'blocked' : 'pending'), { reply_markup: { remove_keyboard: true } });
+}
+
+// ---- Buttons under messages ----
+
+async function onCallback(query) {
+  await api('answerCallbackQuery', { callback_query_id: query.id }).catch(() => {});
+  const tgId = query.from.id;
+  const [action, value] = String(query.data).split(':');
+  const student = studentByTg(tgId);
+  const state = loadState(tgId);
+
+  if (action === 'class' && !student && state.step === 'class') {
+    const cls = get('SELECT * FROM classes WHERE id=?', Number(value));
+    if (!cls) return askClass(tgId);
+    const status = getSetting('require_approval') === '1' ? 'pending' : 'active';
+    run('INSERT INTO students(tg_id,username,phone,name,class_id,status,created_at) VALUES(?,?,?,?,?,?,?)',
+      tgId, state.username, state.phone, state.name, cls.id, status, now());
+    saveState(tgId, {});
+    return welcome(tgId);
+  }
+
+  if (!student || student.status !== 'active') return;
+  if (action === 'sub') return showHomeworkList(student, Number(value));
+  if (action === 'hw') return showHomework(student, Number(value));
+  if (action === 'collect') return startCollect(student, Number(value));
+  if (action === 'pick') return pickForPending(student, state, Number(value));
+}
+
+// ---- Homework ----
+
+const myHomework = (student) =>
+  all(`SELECT h.*, s.name AS subject, su.status AS answer, su.grade FROM homework h
+       JOIN homework_classes hc ON hc.homework_id=h.id AND hc.class_id=?
+       JOIN subjects s ON s.id=h.subject_id
+       LEFT JOIN submissions su ON su.homework_id=h.id AND su.student_id=?
+       ORDER BY h.id DESC`, student.class_id, student.id);
+
+const mine = (student, homeworkId) =>
+  get('SELECT 1 FROM homework_classes WHERE homework_id=? AND class_id=?', homeworkId, student.class_id);
+
+const ICON = { undefined: '⬜️', null: '⬜️', draft: '🟡', submitted: '✅', graded: '⭐️' };
+
+function showSubjects(student) {
+  const subjects = new Map();
+  for (const h of myHomework(student)) {
+    const item = subjects.get(h.subject_id) || { name: h.subject, total: 0, open: 0 };
+    item.total++;
+    if (!h.answer || h.answer === 'draft') item.open++;
+    subjects.set(h.subject_id, item);
+  }
+  if (!subjects.size) return send(student.tg_id, t('noHomework'));
+  return send(student.tg_id, t('chooseSubject'),
+    inline([...subjects].map(([id, s]) => [{ text: `${s.name} (${s.open ? `⬜️ ${s.open}/` : ''}${s.total})`, callback_data: `sub:${id}` }])));
+}
+
+function showHomeworkList(student, subjectId) {
+  const list = myHomework(student).filter((h) => h.subject_id === subjectId).slice(0, 20);
+  if (!list.length) return showSubjects(student);
+  return send(student.tg_id, t('chooseHomework', { subject: list[0].subject }),
+    inline(list.map((h) => [{ text: `${ICON[h.answer]} ${h.title}${h.grade ? ` — ${h.grade}` : ''}`, callback_data: `hw:${h.id}` }])));
+}
+
+async function showHomework(student, id) {
+  if (!mine(student, id)) return;
+  const hw = homeworkInfo(id);
+  const answer = get('SELECT * FROM submissions WHERE homework_id=? AND student_id=?', id, student.id);
+  const lines = [homeworkText(hw), '', `${ICON[answer?.status]} ${t(`st_${answer?.status ?? 'new'}`)}`];
+  if (answer?.grade) lines.push(`${t('grade')}: ${answer.grade}`);
+  if (answer?.comment) lines.push(`${t('comment')}: ${answer.comment}`);
+  await send(student.tg_id, lines.join('\n'),
+    answer?.status === 'graded' ? {} : inline([[{ text: t('sendAnswer'), callback_data: `collect:${id}` }]]));
+  await sendHomeworkFiles(student.tg_id, id);
+}
+
+// ---- Collecting an answer ----
+
+function submissionFor(student, homeworkId) {
+  run('INSERT OR IGNORE INTO submissions(homework_id,student_id) VALUES(?,?)', homeworkId, student.id);
+  return get('SELECT * FROM submissions WHERE homework_id=? AND student_id=?', homeworkId, student.id);
+}
+
+const countFiles = (submissionId) => get('SELECT COUNT(*) n FROM submission_files WHERE submission_id=?', submissionId).n;
+
+const collectKeyboard = () => ({
+  keyboard: [[{ text: t('done') }], [{ text: t('clear') }, { text: t('back') }]],
+  resize_keyboard: true,
+});
+
+async function startCollect(student, homeworkId, announce = true) {
+  if (!mine(student, homeworkId)) return false;
+  const sub = submissionFor(student, homeworkId);
+  if (sub.status === 'graded') {
+    await send(student.tg_id, t('alreadyGraded'), { reply_markup: mainKeyboard() });
+    return false;
+  }
+  saveState(student.tg_id, { collect: homeworkId });
+  if (announce)
+    await send(student.tg_id, t('collect', homeworkInfo(homeworkId)), { reply_markup: collectKeyboard() });
+  return true;
+}
+
+function fileIn(msg) {
+  if (msg.photo) {
+    const p = msg.photo.at(-1); // largest size
+    return { fileId: p.file_id, unique: p.file_unique_id, size: p.file_size, name: `photo_${msg.message_id}.jpg` };
+  }
+  const d = msg.document || msg.video || msg.audio || msg.voice || msg.video_note;
+  if (!d) return null;
+  const ext = d.mime_type === 'image/jpeg' ? '.jpg' : d.mime_type === 'video/mp4' ? '.mp4' : d.mime_type === 'audio/ogg' ? '.ogg' : '';
+  return { fileId: d.file_id, unique: d.file_unique_id, size: d.file_size, name: d.file_name || `file_${msg.message_id}${ext}` };
+}
+
+async function storeFile(student, submissionId, file) {
+  if (get('SELECT 1 FROM submission_files WHERE submission_id=? AND tg_unique_id=?', submissionId, file.unique)) return true;
+  if (file.size > MAX_DOWNLOAD) {
+    await send(student.tg_id, t('tooBig'));
+    return false;
+  }
+  try {
+    const { buffer, filePath } = await downloadFile(file.fileId);
+    const name = path.extname(file.name) ? file.name : file.name + path.extname(filePath);
+    const saved = await saveFile(buffer, name);
+    insert('INSERT INTO submission_files(submission_id,path,name,mime,size,tg_unique_id) VALUES(?,?,?,?,?,?)',
+      submissionId, saved.path, saved.name, saved.mime, saved.size, file.unique);
+    return true;
+  } catch (err) {
+    console.error('file:', err.message);
+    await send(student.tg_id, t('failed'));
+    return false;
+  }
+}
+
+async function onFile(student, state, file, caption) {
+  if (!state.collect) {
+    // Sent before choosing: remember them and ask which homework they belong to.
+    const open = myHomework(student).filter((h) => h.answer !== 'graded').slice(0, 10);
+    if (!open.length) return send(student.tg_id, t('noOpenHomework'));
+    saveState(student.tg_id, { pending: [...(state.pending || []), file].slice(-30) });
+    return later(student.tg_id, () =>
+      send(student.tg_id, t('whichHomework'),
+        inline(open.map((h) => [{ text: `${h.subject}: ${h.title}`, callback_data: `pick:${h.id}` }]))));
+  }
+  const sub = submissionFor(student, state.collect);
+  if (sub.status === 'graded') return send(student.tg_id, t('alreadyGraded'));
+  if (!(await storeFile(student, sub.id, file))) return;
+  if (caption) run("UPDATE submissions SET note=trim(note || char(10) || ?, char(10)) WHERE id=?", caption.slice(0, 1000), sub.id);
+  later(student.tg_id, () =>
+    send(student.tg_id, t('saved', { n: countFiles(sub.id) }), { reply_markup: collectKeyboard() }));
+}
+
+async function pickForPending(student, state, homeworkId) {
+  const pending = state.pending || [];
+  if (!(await startCollect(student, homeworkId, pending.length === 0))) return;
+  if (!pending.length) return;
+  const sub = submissionFor(student, homeworkId);
+  for (const file of pending) await storeFile(student, sub.id, file);
+  await send(student.tg_id, t('saved', { n: countFiles(sub.id) }), { reply_markup: collectKeyboard() });
+}
+
+async function addNote(student, state, text) {
+  const sub = submissionFor(student, state.collect);
+  if (sub.status === 'graded') return send(student.tg_id, t('alreadyGraded'));
+  run("UPDATE submissions SET note=substr(trim(note || char(10) || ?, char(10)), 1, 4000) WHERE id=?", text, sub.id);
+  return send(student.tg_id, t('noteSaved'), { reply_markup: collectKeyboard() });
+}
+
+async function finishCollect(student, state) {
+  clearTimeout(timers.get(student.tg_id));
+  const sub = submissionFor(student, state.collect);
+  const n = countFiles(sub.id);
+  if (!n && !sub.note) return send(student.tg_id, t('nothingYet'));
+  const hw = homeworkInfo(state.collect);
+  const at = now();
+  if (sub.status !== 'graded') run("UPDATE submissions SET status='submitted', submitted_at=? WHERE id=?", at, sub.id);
+  saveState(student.tg_id, {});
+  let text = t('submitted', { title: hw.title, n });
+  if (hw.due_at && at > hw.due_at) text += `\n${t('submittedLate')}`;
+  return send(student.tg_id, text, { reply_markup: mainKeyboard() });
+}
+
+async function clearAnswer(student, state) {
+  clearTimeout(timers.get(student.tg_id));
+  const sub = submissionFor(student, state.collect);
+  if (sub.status === 'graded') return send(student.tg_id, t('alreadyGraded'));
+  await removeFiles(all('SELECT path FROM submission_files WHERE submission_id=?', sub.id));
+  run('DELETE FROM submission_files WHERE submission_id=?', sub.id);
+  run("UPDATE submissions SET status='draft', note='', submitted_at=NULL WHERE id=?", sub.id);
+  return send(student.tg_id, t('cleared'), { reply_markup: collectKeyboard() });
+}
+
+function leaveCollect(student) {
+  saveState(student.tg_id, {});
+  return send(student.tg_id, t('menu'), { reply_markup: mainKeyboard() });
+}
+
+// ---- Tests ----
+
+async function showTests(student) {
+  const tests = all(`SELECT t.*, tc.due_at FROM tests t JOIN test_classes tc ON tc.test_id=t.id
+                     WHERE tc.class_id=? ORDER BY tc.sent_at DESC LIMIT 15`, student.class_id);
+  if (!tests.length) return send(student.tg_id, t('noTests'));
+  const lines = [t('yourTests')];
+  const buttons = [];
+  const links = [];
+  for (const test of tests) {
+    const attempt = ensureAttempt(test.id, student.id);
+    if (attempt.finished_at) lines.push(`✅ ${test.title}${test.show_result ? ` — ${attempt.score}/${attempt.max_score}` : ''}`);
+    else if (test.due_at && test.due_at < now()) lines.push(`🔒 ${test.title} — ${t('closed')}`);
+    else {
+      lines.push(`📝 ${test.title}${test.due_at ? ` (${t('due')}: ${formatDate(test.due_at)})` : ''}`);
+      buttons.push([{ text: `📝 ${test.title}`, url: testUrl(attempt.token) }]);
+      links.push(`${test.title}: ${testUrl(attempt.token)}`);
+    }
+  }
+  try {
+    await send(student.tg_id, lines.join('\n'), buttons.length ? inline(buttons) : {});
+  } catch (err) {
+    if (err.code !== 400) throw err;
+    await send(student.tg_id, [...lines, '', ...links].join('\n'));
+  }
+}
+
+export async function setupBot() {
+  const me = await api('getMe');
+  await api('setMyCommands', {
+    commands: [
+      { command: 'start', description: 'Bosh menyu' },
+      { command: 'homework', description: 'Uy vazifalari' },
+      { command: 'tests', description: 'Testlar' },
+    ],
+  });
+  return me;
+}
