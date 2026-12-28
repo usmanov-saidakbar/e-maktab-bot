@@ -6,6 +6,7 @@ import { api, send, sendPhoto, downloadFile } from './telegram.js';
 import { saveFile, removeFiles } from './files.js';
 import { t, buttonKey } from './i18n.js';
 import { ensureAttempt } from './quiz.js';
+import { summaryOf } from './stats.js';
 import {
   mainKeyboard, homeworkInfo, homeworkText, sendHomeworkFiles, testUrl, formatDate,
 } from './notify.js';
@@ -32,6 +33,7 @@ const chunk = (list, size) => Array.from({ length: Math.ceil(list.length / size)
 
 // Ten photos sent together should get one reply, not ten.
 const timers = new Map();
+const cancelLater = (chatId) => clearTimeout(timers.get(chatId));
 function later(chatId, job) {
   clearTimeout(timers.get(chatId));
   timers.set(chatId, setTimeout(() => {
@@ -65,15 +67,27 @@ export async function handleUpdate(update) {
   if (state.collect) {
     if (key === 'done') return finishCollect(student, state);
     if (key === 'clear') return undoLast(student, state);
-    if (key === 'back') return leaveCollect(student);
+    if (key === 'back') return leaveCollect(student, state);
     if (!key && msg.text && !msg.text.startsWith('/')) return addNote(student, state, msg.text, msg.message_id);
+    if (!msg.text) return send(tgId, t('notSupported'), { reply_markup: collectKeyboard() }); // a sticker, a location…
   }
-  if (state.collect || state.pending) saveState(tgId, {});
+  // Files waiting for a homework to be chosen (state.pending) stay: their buttons are still in the chat.
+  if (state.collect) return leaveCollect(student, state, key ?? msg.text);
+  return openSection(student, key ?? msg.text);
+}
 
-  if (key === 'homework' || msg.text === '/homework') return showSubjects(student);
-  if (key === 'tests' || msg.text === '/tests') return showTests(student);
-  if (key === 'profile') return send(tgId, t('profileText', student), { reply_markup: mainKeyboard() });
-  return send(tgId, t('menu'), { reply_markup: mainKeyboard() });
+function openSection(student, section) {
+  if (section === 'homework' || section === '/homework') return showSubjects(student);
+  if (section === 'tests' || section === '/tests') return showTests(student);
+  if (section === 'profile') return showProfile(student);
+  return send(student.tg_id, t('menu'), { reply_markup: mainKeyboard() });
+}
+
+function showProfile(student) {
+  const s = summaryOf(student);
+  return send(student.tg_id, t('profileText', {
+    ...student, ...s, grade: s.avg_grade ?? '—', test: s.avg_test === null ? '' : t('testAverage', { n: s.avg_test }),
+  }), { reply_markup: mainKeyboard() });
 }
 
 // ---- Registration ----
@@ -169,11 +183,14 @@ async function onCallback(query) {
     return welcome(tgId);
   }
 
-  if (!student || student.status !== 'active') return;
+  // Every press gets an answer, also on buttons of old messages.
+  if (!student) return startRegistration(tgId);
+  if (student.status !== 'active') return welcome(tgId);
   if (action === 'sub') return showHomeworkList(student, Number(value));
   if (action === 'hw') return showHomework(student, Number(value));
-  if (action === 'collect') return startCollect(student, Number(value));
-  if (action === 'pick') return pickForPending(student, state, Number(value));
+  if (action === 'collect') return beginAnswer(student, state, Number(value), Date.now() - state.pendingAt < 30 * 60_000);
+  if (action === 'pick') return beginAnswer(student, state, Number(value), true);
+  if (action === 'submit') return finishCollect(student, { collect: Number(value) });
 }
 
 // ---- Homework ----
@@ -210,8 +227,10 @@ function showHomeworkList(student, subjectId) {
     inline(list.map((h) => [{ text: `${ICON[h.answer]} ${h.title}${h.grade ? ` — ${h.grade}` : ''}`, callback_data: `hw:${h.id}` }])));
 }
 
+const gone = (student) => send(student.tg_id, t('homeworkGone'), { reply_markup: mainKeyboard() });
+
 async function showHomework(student, id) {
-  if (!mine(student, id)) return;
+  if (!mine(student, id)) return gone(student);
   const hw = homeworkInfo(id);
   const answer = get('SELECT * FROM submissions WHERE homework_id=? AND student_id=?', id, student.id);
   const lines = [homeworkText(hw), '', `${ICON[answer?.status]} ${t(`st_${answer?.status ?? 'new'}`)}`];
@@ -236,8 +255,11 @@ const collectKeyboard = () => ({
   resize_keyboard: true,
 });
 
-async function startCollect(student, homeworkId, announce = true) {
-  if (!mine(student, homeworkId)) return false;
+async function startCollect(student, homeworkId, announce) {
+  if (!mine(student, homeworkId)) {
+    await gone(student);
+    return false;
+  }
   const sub = submissionFor(student, homeworkId);
   if (sub.status === 'graded') {
     await send(student.tg_id, t('alreadyGraded'), { reply_markup: mainKeyboard() });
@@ -292,7 +314,7 @@ async function onFile(student, state, file) {
     // Sent before choosing: remember them and ask which homework they belong to.
     const open = myHomework(student).filter((h) => h.answer !== 'graded').slice(0, 10);
     if (!open.length) return send(student.tg_id, t('noOpenHomework'));
-    saveState(student.tg_id, { pending: [...(state.pending || []), file].slice(-30) });
+    saveState(student.tg_id, { pending: [...(state.pending || []), file].slice(-30), pendingAt: Date.now() });
     return later(student.tg_id, () =>
       send(student.tg_id, t('whichHomework'),
         inline(open.map((h) => [{ text: `${h.subject}: ${h.title}`, callback_data: `pick:${h.id}` }]))));
@@ -306,8 +328,10 @@ async function onFile(student, state, file) {
     send(student.tg_id, t('saved', { n: countFiles(sub.id) }), { reply_markup: collectKeyboard() }));
 }
 
-async function pickForPending(student, state, homeworkId) {
-  const pending = state.pending || [];
+/** Opens a homework for answering and adds the files the student sent before choosing it. */
+async function beginAnswer(student, state, homeworkId, takePending) {
+  cancelLater(student.tg_id);
+  const pending = (takePending && state.pending) || [];
   if (!(await startCollect(student, homeworkId, pending.length === 0))) return;
   if (!pending.length) return;
   const sub = submissionFor(student, homeworkId);
@@ -326,13 +350,18 @@ async function addNote(student, state, text, messageId) {
 }
 
 async function finishCollect(student, state) {
-  clearTimeout(timers.get(student.tg_id));
+  cancelLater(student.tg_id);
+  if (!mine(student, state.collect)) return gone(student);
   const sub = submissionFor(student, state.collect);
+  if (sub.status === 'graded') {
+    saveState(student.tg_id, {});
+    return send(student.tg_id, t('alreadyGraded'), { reply_markup: mainKeyboard() });
+  }
   const n = countFiles(sub.id);
   if (!n && !sub.note) return send(student.tg_id, t('nothingYet'));
   const hw = homeworkInfo(state.collect);
   const at = now();
-  if (sub.status !== 'graded') run("UPDATE submissions SET status='submitted', submitted_at=? WHERE id=?", at, sub.id);
+  run("UPDATE submissions SET status='submitted', submitted_at=? WHERE id=?", at, sub.id);
   saveState(student.tg_id, {});
   let text = t('submitted', { title: hw.title, n });
   if (hw.due_at && at > hw.due_at) text += `\n${t('submittedLate')}`;
@@ -346,7 +375,7 @@ const withoutLast = (text, part) => {
 
 /** Takes back only the newest thing the student sent, and removes that message from the chat. */
 async function undoLast(student, state) {
-  clearTimeout(timers.get(student.tg_id));
+  cancelLater(student.tg_id);
   const sub = submissionFor(student, state.collect);
   if (sub.status === 'graded') return send(student.tg_id, t('alreadyGraded'));
   const sent = get('SELECT * FROM answer_messages WHERE submission_id=? ORDER BY id DESC LIMIT 1', sub.id);
@@ -376,9 +405,17 @@ async function undoLast(student, state) {
   return send(student.tg_id, t('deletedLast', { n: left }), { reply_markup: collectKeyboard() });
 }
 
-function leaveCollect(student) {
+/** Leaves the answer for the menu. Photos that were sent but not handed in are easy to forget, so say it. */
+async function leaveCollect(student, state, section) {
+  cancelLater(student.tg_id);
   saveState(student.tg_id, {});
-  return send(student.tg_id, t('menu'), { reply_markup: mainKeyboard() });
+  await openSection(student, section);
+  const id = state.collect;
+  const sub = submissionFor(student, id);
+  if (sub.status !== 'draft' || (!sub.note && !countFiles(sub.id))) return;
+  await send(student.tg_id, t('notSubmitted', homeworkInfo(id)), inline([
+    [{ text: t('submitNow'), callback_data: `submit:${id}` }], [{ text: t('keepAnswering'), callback_data: `collect:${id}` }],
+  ]));
 }
 
 // ---- Tests ----

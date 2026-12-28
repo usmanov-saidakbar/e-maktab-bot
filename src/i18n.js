@@ -22,8 +22,11 @@ const S = {
   done: '✅ Tayyor', clear: '🗑 Oxirgisini o‘chirish', back: '⬅️ Orqaga',
   saved: '📎 Saqlandi. Jami fayllar: {n}. Yana yuboring yoki «✅ Tayyor» bosing.',
   noteSaved: '📝 Matn qo‘shildi.',
+  notSupported: 'Buni javobga qo‘shib bo‘lmaydi. Rasm, fayl yoki matn yuboring.',
   nothingYet: 'Hali hech narsa yubormadingiz.',
   submitted: '✅ «{title}» topshirildi. Fayllar: {n}.',
+  notSubmitted: '⚠️ «{title}» uchun javobingiz saqlandi, lekin hali TOPSHIRILMADI.',
+  submitNow: '✅ Hozir topshirish', keepAnswering: '📎 Davom ettirish',
   submittedLate: '⚠️ Muddatdan keyin topshirildi.',
   deletedLast: '🗑 Oxirgi yuborganingiz o‘chirildi. Qolgan fayllar: {n}.',
   nothingToDelete: 'O‘chiradigan narsa yo‘q.',
@@ -47,13 +50,14 @@ const S = {
   closed: 'yopilgan',
   testDone: '✅ «{title}» yakunlandi. Natija: {score}/{max}',
   testDoneHidden: '✅ «{title}» yakunlandi. Javoblaringiz o‘qituvchiga yuborildi.',
-  profileText: '👤 {name}\nSinf: {class}\nTelefon: {phone}',
+  profileText: '👤 {name}\nSinf: {class}\nTelefon: {phone}\n\n📚 Topshirilgan vazifalar: {submitted}/{assigned}\n⭐ O‘rtacha baho: {grade}\n📝 Testlar: {tests_done}/{tests_assigned}{test}\n\nMa’lumot noto‘g‘ri bo‘lsa, o‘qituvchingizga ayting.',
+  testAverage: ', o‘rtacha {n}%',
 };
 
 export const t = (key, vars = {}) => S[key].replace(/\{(\w+)\}/g, (_, k) => vars[k] ?? '');
 
 /** Which menu button was pressed. */
 // Keyboards already on students' screens may still show an older label.
-const OLD_LABELS = { '🗑 O‘chirish': 'clear' };
+const OLD_LABELS = new Map([['🗑 O‘chirish', 'clear']]);
 export const buttonKey = (text) =>
-  OLD_LABELS[text] ?? ['homework', 'tests', 'profile', 'done', 'clear', 'back'].find((k) => S[k] === text);
+  OLD_LABELS.get(text) ?? ['homework', 'tests', 'profile', 'done', 'clear', 'back'].find((k) => S[k] === text);
