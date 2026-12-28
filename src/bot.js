@@ -59,14 +59,14 @@ export async function handleUpdate(update) {
   }
 
   const file = fileIn(msg);
-  if (file) return onFile(student, state, file, msg.caption);
+  if (file) return onFile(student, state, file);
 
   const key = buttonKey(msg.text);
   if (state.collect) {
     if (key === 'done') return finishCollect(student, state);
-    if (key === 'clear') return clearAnswer(student, state);
+    if (key === 'clear') return undoLast(student, state);
     if (key === 'back') return leaveCollect(student);
-    if (!key && msg.text && !msg.text.startsWith('/')) return addNote(student, state, msg.text);
+    if (!key && msg.text && !msg.text.startsWith('/')) return addNote(student, state, msg.text, msg.message_id);
   }
   if (state.collect || state.pending) saveState(tgId, {});
 
@@ -233,37 +233,44 @@ async function startCollect(student, homeworkId, announce = true) {
 }
 
 function fileIn(msg) {
+  const from = { messageId: msg.message_id, caption: msg.caption?.slice(0, 1000) };
   if (msg.photo) {
     const p = msg.photo.at(-1); // largest size
-    return { fileId: p.file_id, unique: p.file_unique_id, size: p.file_size, name: `photo_${msg.message_id}.jpg` };
+    return { ...from, fileId: p.file_id, unique: p.file_unique_id, size: p.file_size, name: `photo_${msg.message_id}.jpg` };
   }
   const d = msg.document || msg.video || msg.audio || msg.voice || msg.video_note;
   if (!d) return null;
   const ext = d.mime_type === 'image/jpeg' ? '.jpg' : d.mime_type === 'video/mp4' ? '.mp4' : d.mime_type === 'audio/ogg' ? '.ogg' : '';
-  return { fileId: d.file_id, unique: d.file_unique_id, size: d.file_size, name: d.file_name || `file_${msg.message_id}${ext}` };
+  return { ...from, fileId: d.file_id, unique: d.file_unique_id, size: d.file_size, name: d.file_name || `file_${msg.message_id}${ext}` };
 }
 
 async function storeFile(student, submissionId, file) {
-  if (get('SELECT 1 FROM submission_files WHERE submission_id=? AND tg_unique_id=?', submissionId, file.unique)) return true;
+  const known = get('SELECT id FROM submission_files WHERE submission_id=? AND tg_unique_id=?', submissionId, file.unique);
+  if (known) return known.id;
   if (file.size > MAX_DOWNLOAD) {
     await send(student.tg_id, t('tooBig'));
-    return false;
+    return null;
   }
   try {
     const { buffer, filePath } = await downloadFile(file.fileId);
     const name = path.extname(file.name) ? file.name : file.name + path.extname(filePath);
     const saved = await saveFile(buffer, name);
-    insert('INSERT INTO submission_files(submission_id,path,name,mime,size,tg_unique_id) VALUES(?,?,?,?,?,?)',
+    return insert('INSERT INTO submission_files(submission_id,path,name,mime,size,tg_unique_id) VALUES(?,?,?,?,?,?)',
       submissionId, saved.path, saved.name, saved.mime, saved.size, file.unique);
-    return true;
   } catch (err) {
     console.error('file:', err.message);
     await send(student.tg_id, t('failed'));
-    return false;
+    return null;
   }
 }
 
-async function onFile(student, state, file, caption) {
+/** Adds what one chat message carried to the answer, and remembers the message. */
+function remember(submissionId, messageId, { fileId = null, note = '' }) {
+  if (note) run("UPDATE submissions SET note=substr(trim(note || char(10) || ?, char(10)), 1, 4000) WHERE id=?", note, submissionId);
+  insert('INSERT INTO answer_messages(submission_id,message_id,file_id,note) VALUES(?,?,?,?)', submissionId, messageId ?? null, fileId, note);
+}
+
+async function onFile(student, state, file) {
   if (!state.collect) {
     // Sent before choosing: remember them and ask which homework they belong to.
     const open = myHomework(student).filter((h) => h.answer !== 'graded').slice(0, 10);
@@ -275,8 +282,9 @@ async function onFile(student, state, file, caption) {
   }
   const sub = submissionFor(student, state.collect);
   if (sub.status === 'graded') return send(student.tg_id, t('alreadyGraded'));
-  if (!(await storeFile(student, sub.id, file))) return;
-  if (caption) run("UPDATE submissions SET note=trim(note || char(10) || ?, char(10)) WHERE id=?", caption.slice(0, 1000), sub.id);
+  const fileId = await storeFile(student, sub.id, file);
+  if (!fileId) return;
+  remember(sub.id, file.messageId, { fileId, note: file.caption });
   later(student.tg_id, () =>
     send(student.tg_id, t('saved', { n: countFiles(sub.id) }), { reply_markup: collectKeyboard() }));
 }
@@ -286,14 +294,17 @@ async function pickForPending(student, state, homeworkId) {
   if (!(await startCollect(student, homeworkId, pending.length === 0))) return;
   if (!pending.length) return;
   const sub = submissionFor(student, homeworkId);
-  for (const file of pending) await storeFile(student, sub.id, file);
+  for (const file of pending) {
+    const fileId = await storeFile(student, sub.id, file);
+    if (fileId) remember(sub.id, file.messageId, { fileId, note: file.caption });
+  }
   await send(student.tg_id, t('saved', { n: countFiles(sub.id) }), { reply_markup: collectKeyboard() });
 }
 
-async function addNote(student, state, text) {
+async function addNote(student, state, text, messageId) {
   const sub = submissionFor(student, state.collect);
   if (sub.status === 'graded') return send(student.tg_id, t('alreadyGraded'));
-  run("UPDATE submissions SET note=substr(trim(note || char(10) || ?, char(10)), 1, 4000) WHERE id=?", text, sub.id);
+  remember(sub.id, messageId, { note: text.slice(0, 4000) });
   return send(student.tg_id, t('noteSaved'), { reply_markup: collectKeyboard() });
 }
 
@@ -311,14 +322,41 @@ async function finishCollect(student, state) {
   return send(student.tg_id, text, { reply_markup: mainKeyboard() });
 }
 
-async function clearAnswer(student, state) {
+const withoutLast = (text, part) => {
+  const at = text.lastIndexOf(part);
+  return at < 0 ? text : text.slice(0, at).replace(/\n$/, '') + text.slice(at + part.length);
+};
+
+/** Takes back only the newest thing the student sent, and removes that message from the chat. */
+async function undoLast(student, state) {
   clearTimeout(timers.get(student.tg_id));
   const sub = submissionFor(student, state.collect);
   if (sub.status === 'graded') return send(student.tg_id, t('alreadyGraded'));
-  await removeFiles(all('SELECT path FROM submission_files WHERE submission_id=?', sub.id));
-  run('DELETE FROM submission_files WHERE submission_id=?', sub.id);
-  run("UPDATE submissions SET status='draft', note='', submitted_at=NULL WHERE id=?", sub.id);
-  return send(student.tg_id, t('cleared'), { reply_markup: collectKeyboard() });
+  const sent = get('SELECT * FROM answer_messages WHERE submission_id=? ORDER BY id DESC LIMIT 1', sub.id);
+  // Answers saved before messages were remembered: take the newest file, then the text.
+  const fileId = sent ? sent.file_id
+    : get('SELECT id FROM submission_files WHERE submission_id=? ORDER BY id DESC LIMIT 1', sub.id)?.id;
+  if (!sent && !fileId && !sub.note) return send(student.tg_id, t('nothingToDelete'), { reply_markup: collectKeyboard() });
+
+  if (sent) run('DELETE FROM answer_messages WHERE id=?', sent.id);
+  // The same photo may have been sent twice: keep it while an earlier message still shows it.
+  if (fileId && !get('SELECT 1 FROM answer_messages WHERE file_id=?', fileId)) {
+    const file = get('SELECT path FROM submission_files WHERE id=?', fileId);
+    run('DELETE FROM submission_files WHERE id=?', fileId);
+    await removeFiles([file]);
+  }
+  let note = sub.note;
+  if (sent?.note) note = withoutLast(note, sent.note);
+  else if (!sent && !fileId) note = '';
+  run('UPDATE submissions SET note=? WHERE id=?', note, sub.id);
+  const left = countFiles(sub.id);
+  if (!left && !note) run("UPDATE submissions SET status='draft', submitted_at=NULL WHERE id=?", sub.id);
+  // Telegram lets a bot delete a student's message for 48 hours.
+  if (sent?.message_id) {
+    await api('deleteMessage', { chat_id: student.tg_id, message_id: sent.message_id })
+      .catch((err) => console.error(err.message));
+  }
+  return send(student.tg_id, t('deletedLast', { n: left }), { reply_markup: collectKeyboard() });
 }
 
 function leaveCollect(student) {

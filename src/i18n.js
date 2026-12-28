@@ -18,14 +18,15 @@ const S = {
   due: 'Muddat', teacher: 'O‘qituvchi', grade: 'Baho', comment: 'Izoh',
   st_new: 'topshirilmagan', st_draft: 'yakunlanmagan', st_submitted: 'topshirilgan', st_graded: 'baholangan',
   sendAnswer: '📤 Javob yuborish',
-  collect: '«{title}» uchun javob.\nRasm yoki fayllarni birin-ketin yuboring, hammasi bitta javobga qo‘shiladi. Matn ham yozishingiz mumkin.\nTugagach «✅ Tayyor» tugmasini bosing.',
-  done: '✅ Tayyor', clear: '🗑 O‘chirish', back: '⬅️ Orqaga',
+  collect: '«{title}» uchun javob.\nRasm yoki fayllarni birin-ketin yuboring, hammasi bitta javobga qo‘shiladi. Matn ham yozishingiz mumkin.\nXato yuborsangiz «🗑 Oxirgisini o‘chirish» tugmasini bosing.\nTugagach «✅ Tayyor» tugmasini bosing.',
+  done: '✅ Tayyor', clear: '🗑 Oxirgisini o‘chirish', back: '⬅️ Orqaga',
   saved: '📎 Saqlandi. Jami fayllar: {n}. Yana yuboring yoki «✅ Tayyor» bosing.',
   noteSaved: '📝 Matn qo‘shildi.',
   nothingYet: 'Hali hech narsa yubormadingiz.',
   submitted: '✅ «{title}» topshirildi. Fayllar: {n}.',
   submittedLate: '⚠️ Muddatdan keyin topshirildi.',
-  cleared: '🗑 Javobingiz o‘chirildi. Qaytadan yuborishingiz mumkin.',
+  deletedLast: '🗑 Oxirgi yuborganingiz o‘chirildi. Qolgan fayllar: {n}.',
+  nothingToDelete: 'O‘chiradigan narsa yo‘q.',
   homeworkGone: 'Bu vazifa o‘chirilgan.',
   alreadyGraded: 'Bu vazifa allaqachon baholangan.',
   whichHomework: 'Bu fayllar qaysi vazifa uchun?',
@@ -49,4 +50,7 @@ const S = {
 export const t = (key, vars = {}) => S[key].replace(/\{(\w+)\}/g, (_, k) => vars[k] ?? '');
 
 /** Which menu button was pressed. */
-export const buttonKey = (text) => ['homework', 'tests', 'profile', 'done', 'clear', 'back'].find((k) => S[k] === text);
+// Keyboards already on students' screens may still show an older label.
+const OLD_LABELS = { '🗑 O‘chirish': 'clear' };
+export const buttonKey = (text) =>
+  OLD_LABELS[text] ?? ['homework', 'tests', 'profile', 'done', 'clear', 'back'].find((k) => S[k] === text);
