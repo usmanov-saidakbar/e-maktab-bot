@@ -1,0 +1,180 @@
+// Homework and test actions. The web panel and Claude (MCP) both go through here,
+// so they follow exactly the same permission rules.
+import { all, get, run, insert, tx, now } from './db.js';
+import { fail } from './errors.js';
+import { isRoot, accessOf, assertTeaches, owned } from './auth.js';
+import { saveFile } from './files.js';
+import { loadQuestions, saveQuestions, questionProblems, finishExpired } from './quiz.js';
+import { notifyHomework, notifyTest, notifyTestFinished, reachable } from './notify.js';
+
+export const text = (value, max = 200) => String(value ?? '').trim().slice(0, max);
+export const ids = (value) => [...new Set([value].flat().filter(Boolean).map(Number))];
+const dateOrNull = (value) => (value && !Number.isNaN(Date.parse(value)) ? new Date(value).toISOString() : null);
+const classNames = (table, key, id) =>
+  all(`SELECT c.id, c.name FROM classes c JOIN ${table} x ON x.class_id=c.id WHERE x.${key}=? ORDER BY c.grade, c.name`, id);
+
+// ---- Homework ----
+
+/** Students a homework is for, plus anyone who answered and has since changed class. */
+export function homeworkRoster(homeworkId) {
+  return all(`SELECT st.id AS student_id, st.name, c.name AS class, su.id AS submission_id, su.status, su.submitted_at,
+      su.grade, su.comment, su.note
+    FROM students st
+    LEFT JOIN classes c ON c.id=st.class_id
+    LEFT JOIN submissions su ON su.student_id=st.id AND su.homework_id=?
+    WHERE (st.class_id IN (SELECT class_id FROM homework_classes WHERE homework_id=?) AND st.status IN ('active','invited'))
+       OR su.id IS NOT NULL
+    ORDER BY c.grade, c.name, st.name`, homeworkId, homeworkId);
+}
+
+export function listHomework(t) {
+  const rows = all(`SELECT h.*, s.name AS subject, tc.name AS teacher FROM homework h
+    JOIN subjects s ON s.id=h.subject_id JOIN teachers tc ON tc.id=h.teacher_id
+    ${isRoot(t) ? '' : 'WHERE h.teacher_id=' + Number(t.id)} ORDER BY h.id DESC`);
+  return rows.map((h) => {
+    const roster = homeworkRoster(h.id);
+    return {
+      ...h,
+      classes: classNames('homework_classes', 'homework_id', h.id),
+      total: roster.length,
+      submitted: roster.filter((r) => r.status === 'submitted' || r.status === 'graded').length,
+      to_grade: roster.filter((r) => r.status === 'submitted').length,
+    };
+  });
+}
+
+/** files: [{buffer, name}] */
+export async function createHomework(t, body, files = []) {
+  const title = text(body.title);
+  const subjectId = Number(body.subject_id);
+  const classIds = ids(body.class_ids);
+  if (!title) fail(400, 'title_required');
+  if (!classIds.length) fail(400, 'class_required');
+  assertTeaches(t, subjectId, classIds);
+  if (!files.length && !text(body.description)) fail(400, 'file_or_text_required');
+
+  const saved = [];
+  for (const f of files) saved.push(await saveFile(f.buffer, f.name));
+  const id = tx(() => {
+    const hwId = insert('INSERT INTO homework(teacher_id,title,description,subject_id,due_at,created_at) VALUES(?,?,?,?,?,?)',
+      t.id, title, text(body.description, 2000), subjectId, dateOrNull(body.due_at), now());
+    for (const c of classIds) run('INSERT INTO homework_classes VALUES(?,?)', hwId, c);
+    for (const f of saved) run('INSERT INTO homework_files(homework_id,path,name,mime,size) VALUES(?,?,?,?,?)', hwId, f.path, f.name, f.mime, f.size);
+    return hwId;
+  });
+  const students = reachable(classIds);
+  notifyHomework(id, students);
+  return { id, notified: students.length };
+}
+
+export function homeworkDetail(t, id) {
+  const hw = owned(t, 'homework', id);
+  const filesOf = (submissionId) => all('SELECT id,name,mime,size FROM submission_files WHERE submission_id=? ORDER BY id', submissionId);
+  return {
+    ...hw,
+    subject: get('SELECT name FROM subjects WHERE id=?', hw.subject_id).name,
+    classes: classNames('homework_classes', 'homework_id', hw.id),
+    files: all('SELECT id,name,mime,size FROM homework_files WHERE homework_id=?', hw.id),
+    students: homeworkRoster(hw.id).map((r) => ({ ...r, files: r.submission_id ? filesOf(r.submission_id) : [] })),
+  };
+}
+
+// ---- Tests ----
+
+const hasStarted = (testId) => Boolean(get('SELECT 1 FROM attempts WHERE test_id=? AND started_at IS NOT NULL', testId));
+
+function testSummary(test) {
+  const questions = loadQuestions(test.id);
+  return {
+    ...test,
+    subject: get('SELECT name FROM subjects WHERE id=?', test.subject_id)?.name,
+    teacher: get('SELECT name FROM teachers WHERE id=?', test.teacher_id).name,
+    question_count: questions.length,
+    problems: questionProblems(questions),
+    classes: all('SELECT c.id, c.name, tc.due_at, tc.sent_at FROM test_classes tc JOIN classes c ON c.id=tc.class_id WHERE tc.test_id=? ORDER BY c.grade, c.name', test.id),
+    finished: get('SELECT COUNT(*) n FROM attempts WHERE test_id=? AND finished_at IS NOT NULL', test.id).n,
+    locked: hasStarted(test.id),
+  };
+}
+
+function testFields(t, body) {
+  const title = text(body.title);
+  const subjectId = Number(body.subject_id) || null;
+  if (!title) fail(400, 'title_required');
+  assertTeaches(t, subjectId, []);
+  if (!isRoot(t) && !accessOf(t).some((a) => a.subject_id === subjectId)) fail(403, 'not_your_subject');
+  const limit = Math.round(Number(body.time_limit_min));
+  return [title, subjectId, limit > 0 ? Math.min(limit, 600) : null, body.show_result === false ? 0 : 1];
+}
+
+export const listTests = (t) =>
+  all(`SELECT * FROM tests ${isRoot(t) ? '' : 'WHERE teacher_id=' + Number(t.id)} ORDER BY id DESC`).map(testSummary);
+
+export function testDetail(t, id) {
+  const test = owned(t, 'tests', id);
+  return { ...testSummary(test), questions: loadQuestions(test.id) };
+}
+
+export function createTest(t, body) {
+  const values = testFields(t, body);
+  return tx(() => {
+    const testId = insert('INSERT INTO tests(teacher_id,title,subject_id,time_limit_min,show_result,created_at) VALUES(?,?,?,?,?,?)',
+      t.id, ...values, now());
+    saveQuestions(testId, body.questions || []);
+    return testId;
+  });
+}
+
+export function updateTest(t, id, body) {
+  const test = owned(t, 'tests', id);
+  const values = testFields(t, body);
+  const sent = all('SELECT class_id FROM test_classes WHERE test_id=?', test.id);
+  if (sent.length) {
+    assertTeaches(t, values[1], sent.map((r) => r.class_id));
+    if (body.questions && !hasStarted(test.id) && questionProblems(body.questions).length) fail(400, 'test_has_problems');
+  }
+  tx(() => {
+    run('UPDATE tests SET title=?, subject_id=?, time_limit_min=?, show_result=? WHERE id=?', ...values, test.id);
+    // Once somebody has started, the questions are frozen so scores stay comparable.
+    if (body.questions && !hasStarted(test.id)) saveQuestions(test.id, body.questions);
+  });
+}
+
+export function sendTest(t, id, body) {
+  const test = owned(t, 'tests', id);
+  const classIds = ids(body.class_ids);
+  if (!classIds.length) fail(400, 'class_required');
+  assertTeaches(t, test.subject_id, classIds);
+  const problems = questionProblems(loadQuestions(test.id));
+  if (problems.length) fail(400, 'test_has_problems', { problems });
+  const due = dateOrNull(body.due_at);
+  if (due && due < now()) fail(400, 'due_in_past');
+  for (const c of classIds)
+    run(`INSERT INTO test_classes(test_id,class_id,due_at,sent_at) VALUES(?,?,?,?)
+         ON CONFLICT(test_id,class_id) DO UPDATE SET due_at=excluded.due_at, sent_at=excluded.sent_at`, test.id, c, due, now());
+  return { notified: notifyTest(test.id, classIds) };
+}
+
+export function testResults(t, id) {
+  const test = owned(t, 'tests', id);
+  finishExpired(notifyTestFinished);
+  const questions = loadQuestions(test.id);
+  const rows = all(`SELECT st.id AS student_id, st.name, c.name AS class, a.id AS attempt_id, a.started_at, a.finished_at,
+      a.score, a.max_score, a.answers, a.awarded
+    FROM students st
+    LEFT JOIN classes c ON c.id=st.class_id
+    LEFT JOIN attempts a ON a.student_id=st.id AND a.test_id=?
+    WHERE (st.class_id IN (SELECT class_id FROM test_classes WHERE test_id=?) AND st.status IN ('active','invited'))
+       OR a.started_at IS NOT NULL
+    ORDER BY c.grade, c.name, st.name`, test.id, test.id)
+    .map((r) => ({ ...r, answers: JSON.parse(r.answers || '{}'), awarded: JSON.parse(r.awarded || '{}') }));
+  const done = rows.filter((r) => r.finished_at);
+  return {
+    test: testSummary(test),
+    students: rows,
+    questions: questions.map((q) => ({
+      ...q,
+      correct_percent: done.length ? Math.round((100 * done.filter((r) => r.awarded[q.id] >= q.points).length) / done.length) : null,
+    })),
+  };
+}
