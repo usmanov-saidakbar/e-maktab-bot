@@ -77,7 +77,7 @@ api.post('/logout', (req, res) => res.set('Set-Cookie', sessionCookie(req.teache
 api.get('/me', (req, res) => {
   const t = req.teacher;
   res.json({
-    id: t.id, name: t.name, username: t.username, role: t.role,
+    id: t.id, name: t.name, username: t.username, role: t.role, phone: t.phone, telegram: t.telegram,
     classes: classesOf(t).map((c) => ({
       ...c,
       reachable: get("SELECT COUNT(*) n FROM students WHERE class_id=? AND status='active' AND tg_id IS NOT NULL", c.id).n,
@@ -89,6 +89,20 @@ api.get('/me', (req, res) => {
     defaultPassword: isRoot(t) && config.adminPassword === 'admin',
     waiting: waitingCounts(t),
   });
+});
+
+// What each teacher, the administrator included, fills in about themselves.
+api.patch('/me', (req, res) => {
+  const name = text(req.body.name, 80);
+  if (name.length < 3) fail(400, 'name_required');
+  const typed = text(req.body.phone, 30);
+  const phone = typed ? normalizePhone(typed) : null;
+  if (typed && !phone) fail(400, 'bad_phone');
+  // "@name" and "https://t.me/name" mean the same as "name".
+  const telegram = text(req.body.telegram, 100).replace(/^(https?:\/\/)?(t\.me\/|@)/i, '') || null;
+  if (telegram && !/^[a-z][a-z0-9_]{4,31}$/i.test(telegram)) fail(400, 'bad_telegram');
+  run('UPDATE teachers SET name=?, phone=?, telegram=? WHERE id=?', name, phone, telegram, req.teacher.id);
+  res.json({ ok: true });
 });
 
 api.post('/password', (req, res) => {
@@ -388,7 +402,7 @@ function saveAccess(teacherId, access) {
 }
 
 api.get('/teachers', requireRoot, (req, res) => {
-  res.json(all('SELECT id,name,username,role,active FROM teachers ORDER BY role, name').map((x) => ({
+  res.json(all('SELECT id,name,username,role,active,phone,telegram FROM teachers ORDER BY role, name').map((x) => ({
     ...x,
     access: accessList(x.id),
     homework: get('SELECT COUNT(*) n FROM homework WHERE teacher_id=?', x.id).n,
