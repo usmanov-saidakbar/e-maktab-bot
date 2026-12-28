@@ -14,6 +14,16 @@ export function checkPassword(password, stored) {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
+/** Compares two strings without leaking how much of them matches. */
+const same = (a, b) => {
+  const [x, y] = [Buffer.from(String(a)), Buffer.from(String(b))];
+  return x.length === y.length && timingSafeEqual(x, y);
+};
+
+// Checked when the login does not exist, so the answer takes as long as for a real one.
+const NOBODY = hashPassword(randomBytes(16).toString('hex'));
+export const checkLogin = (teacher, password) => checkPassword(password, teacher?.password_hash ?? NOBODY) && Boolean(teacher);
+
 /** The root account is "admin"; its password always comes from .env, so it can't be lost. */
 export function syncRootAccount() {
   if (config.adminPassword === 'admin') console.warn('The admin password is still "admin": change ADMIN_PASSWORD in .env before real use.');
@@ -47,14 +57,14 @@ export function requireTeacher(req, res, next) {
   const value = /(?:^|;\s*)session=([^;]+)/.exec(req.headers.cookie || '')?.[1];
   const [id, exp, sig] = (value || '').split('.');
   const teacher = id && get('SELECT * FROM teachers WHERE id=? AND active=1', Number(id));
-  if (!teacher || Number(exp) < Date.now() || sig !== sign(teacher.id, exp, teacher.password_hash))
-    return next(Object.assign(new Error('unauthorized'), { status: 401, code: 'unauthorized' }));
+  if (!teacher || Number(exp) < Date.now() || !same(sig, sign(teacher.id, exp, teacher.password_hash)))
+    fail(401, 'unauthorized');
   req.teacher = teacher;
   next();
 }
 
 export function requireRoot(req, res, next) {
-  if (req.teacher.role !== 'root') return next(Object.assign(new Error('forbidden'), { status: 403, code: 'forbidden' }));
+  if (!isRoot(req.teacher)) fail(403, 'forbidden');
   next();
 }
 

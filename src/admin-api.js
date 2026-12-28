@@ -4,7 +4,7 @@ import { config } from './config.js';
 import { all, get, run, insert, tx, now, getSetting, setSetting } from './db.js';
 import { fail } from './errors.js';
 import {
-  checkPassword, hashPassword, sessionCookie, requireTeacher, requireRoot,
+  checkPassword, checkLogin, hashPassword, sessionCookie, requireTeacher, requireRoot,
   isRoot, classesOf, accessOf, assertClass, owned,
 } from './auth.js';
 import { removeFiles, fullPath } from './files.js';
@@ -48,16 +48,22 @@ const phoneText = (phone) => (phone || '').replace(/^\+(998)(\d\d)(\d{3})(\d\d)(
 
 // ---- Sign in ----
 
+// Counted per login, so one person guessing cannot lock out the whole school behind one address.
 const attempts = new Map();
+const WINDOW = 10 * 60_000;
+const recentTries = (key) => (attempts.get(key) || []).filter((at) => Date.now() - at < WINDOW);
+setInterval(() => { for (const key of attempts.keys()) if (!recentTries(key).length) attempts.delete(key); }, WINDOW).unref();
+
 api.post('/login', (req, res) => {
-  const recent = (attempts.get(req.ip) || []).filter((at) => Date.now() - at < 10 * 60_000);
-  if (recent.length >= 10) fail(429, 'too_many_attempts');
-  const teacher = get('SELECT * FROM teachers WHERE username=? AND active=1', text(req.body?.username).toLowerCase());
-  if (!teacher || !checkPassword(String(req.body?.password ?? ''), teacher.password_hash)) {
-    attempts.set(req.ip, [...recent, Date.now()]);
+  const username = text(req.body.username).toLowerCase();
+  const keys = [[`${req.ip} ${username}`, 10], [req.ip, 60]];
+  if (keys.some(([key, limit]) => recentTries(key).length >= limit)) fail(429, 'too_many_attempts');
+  const teacher = get('SELECT * FROM teachers WHERE username=? AND active=1', username);
+  if (!checkLogin(teacher, String(req.body.password ?? ''))) {
+    for (const [key] of keys) attempts.set(key, [...recentTries(key), Date.now()]);
     fail(401, 'wrong_login');
   }
-  attempts.delete(req.ip);
+  attempts.delete(keys[0][0]);
   res.set('Set-Cookie', sessionCookie(teacher)).json({ ok: true });
 });
 
