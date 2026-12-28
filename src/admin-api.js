@@ -19,6 +19,7 @@ import {
 } from './services.js';
 import { createToken, hasToken, deleteToken } from './mcp.js';
 import { normalizePhone } from './bot.js';
+import { T } from '../public/admin/i18n.js';
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -31,14 +32,19 @@ const api = adminApi;
 api.use(express.json({ limit: '1mb' }));
 
 
+/** Laid out for Excel with Uzbek or Russian settings: ";" between columns and a decimal comma (4.5 would become 4 May). */
 function csv(res, filename, rows) {
   const cell = (v) => {
+    if (typeof v === 'number') return String(v).replace('.', ',');
     let s = String(v ?? '');
-    if (/^[=+\-@]/.test(s)) s = `'${s}`; // stop spreadsheet programs running it as a formula
-    return /[",\n;]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`; // stop spreadsheet programs running it as a formula
+    return /[",\r\n;]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
-  res.attachment(filename).type('text/csv').send('﻿' + rows.map((r) => r.map(cell).join(',')).join('\r\n'));
+  res.attachment(filename).type('text/csv').send('﻿' + rows.map((r) => r.map(cell).join(';')).join('\r\n'));
 }
+
+// Numbers a spreadsheet would show as 9,98901E+11 stay readable with spaces.
+const phoneText = (phone) => (phone || '').replace(/^\+(998)(\d\d)(\d{3})(\d\d)(\d\d)$/, '$1 $2 $3 $4 $5').replace(/^\+/, '');
 
 // ---- Sign in ----
 
@@ -114,7 +120,7 @@ api.get('/students', (req, res) => res.json(studentsWithStats(req.teacher)));
 api.get('/students.csv', (req, res) => {
   csv(res, 'oquvchilar.csv', [
     ['Ism familiya', 'Sinf', 'Telefon', 'Holat', 'Berilgan vazifalar', 'Topshirgan', 'Kechikkan', 'O‘tkazib yuborgan', 'O‘rtacha baho', 'Yechilgan testlar', 'Berilgan testlar', 'Test o‘rtachasi %'],
-    ...studentsWithStats(req.teacher).map((s) => [s.name, s.class, s.phone, s.status, s.assigned, s.submitted, s.late, s.missed, s.avg_grade, s.tests_done, s.tests_assigned, s.avg_test]),
+    ...studentsWithStats(req.teacher).map((s) => [s.name, s.class, phoneText(s.phone), T(s.status), s.assigned, s.submitted, s.late, s.missed, s.avg_grade, s.tests_done, s.tests_assigned, s.avg_test]),
   ]);
 });
 
@@ -308,7 +314,7 @@ api.get('/tests/:id/results.csv', (req, res) => {
   csv(res, 'natijalar.csv', [
     ['Ism familiya', 'Sinf', 'Ball', 'Maksimal', 'Foiz', 'Tugatgan', ...questions.map((_, i) => `${i + 1}-savol`)],
     ...students.map((s) => [s.name, s.class, s.score, s.max_score, s.max_score ? Math.round((100 * s.score) / s.max_score) : '',
-      s.finished_at, ...questions.map((q) => s.awarded[q.id] ?? '')]),
+      formatDate(s.finished_at), ...questions.map((q) => s.awarded[q.id] ?? '')]),
   ]);
 });
 

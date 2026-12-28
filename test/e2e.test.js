@@ -267,7 +267,7 @@ test('upload a test document, send it, solve it from the link, see the result', 
   await web(teacher, `/api/admin/attempts/${row.attempt_id}/points`, { method: 'POST', body: { question_id: q3.id, points: 1 } });
   assert.equal((await web(teacher, `/api/admin/tests/${testId}/results`)).data.students.find((s) => s.name === 'Ali Valiyev').score, 4);
   const csv = await (await web(teacher, `/api/admin/tests/${testId}/results.csv`, { raw: true })).text();
-  assert.match(csv, /Ali Valiyev,5,4,4,100/);
+  assert.match(csv, /Ali Valiyev;5;4;4;100;/, 'semicolons: Excel with Uzbek or Russian settings splits the columns');
 
   const stats = (await web(teacher, '/api/admin/students')).data.find((s) => s.name === 'Ali Valiyev');
   assert.deepEqual([stats.submitted, stats.assigned, stats.avg_grade, stats.avg_test], [1, 1, 5, 100]);
