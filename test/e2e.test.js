@@ -503,6 +503,24 @@ test('a comment without a grade reaches the student', async () => {
   assert.match(textsTo(STUDENT5).at(-1), /2-misolni qayta ishlang/);
 });
 
+test('an answer sent back for fixing can be handed in again', async () => {
+  const { id } = (await newHomework({ title: 'Qaytarilgan' })).data;
+  const mine = async () => (await web(teacher, `/api/admin/homework/${id}`)).data.students.find((s) => s.name === 'Ali Valiyev');
+  await press(STUDENT5, `collect:${id}`);
+  await say(STUDENT5, { text: 'birinchi javob' });
+  await say(STUDENT5, { text: '✅ Tayyor' });
+  const url = `/api/admin/submissions/${(await mine()).submission_id}`;
+  assert.equal((await web(teacher, url, { method: 'PATCH', body: { send_back: true } })).data.error, 'comment_required');
+  await web(teacher, url, { method: 'PATCH', body: { send_back: true, comment: 'Yechimini ham yozing' } });
+  assert.equal((await mine()).status, 'draft', 'no longer waits for the teacher');
+  await settle();
+  assert.match(textsTo(STUDENT5).at(-1), /Yechimini ham yozing/);
+  await press(STUDENT5, `collect:${id}`);
+  await say(STUDENT5, { text: 'yechimi' });
+  await say(STUDENT5, { text: '✅ Tayyor' });
+  assert.deepEqual([(await mine()).status, (await mine()).note], ['submitted', 'birinchi javob\nyechimi']);
+});
+
 test('guessing one login does not lock out the others', async () => {
   const tryLogin = (username) => web(null, '/api/admin/login', { method: 'POST', body: { username, password: 'wrong' } });
   for (let i = 0; i < 10; i++) assert.equal((await tryLogin('sardor')).status, 401);

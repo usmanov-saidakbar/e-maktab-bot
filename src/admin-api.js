@@ -241,10 +241,16 @@ function ownSubmission(t, id) {
 api.patch('/submissions/:id', (req, res) => {
   const sub = ownSubmission(req.teacher, req.params.id);
   if (sub.status === 'draft') fail(400, 'not_submitted');
+  const comment = text(req.body.comment, 1000);
+  // Sent back: the student reads what to fix, adds to the answer and hands it in again.
+  if (req.body.send_back) {
+    if (!comment) fail(400, 'comment_required');
+    run("UPDATE submissions SET grade=NULL, comment=?, status='draft', submitted_at=NULL WHERE id=?", comment, sub.id);
+    notifyComment(sub.id);
+    return res.json({ ok: true });
+  }
   const grade = req.body.grade === null || req.body.grade === '' ? null : Number(req.body.grade);
   if (grade !== null && !(Number.isInteger(grade) && grade >= 1 && grade <= 5)) fail(400, 'bad_grade');
-  const comment = text(req.body.comment, 1000);
-  // No grade means "send it back": the student can add to the answer again.
   run('UPDATE submissions SET grade=?, comment=?, status=? WHERE id=?', grade, comment, grade ? 'graded' : 'submitted', sub.id);
   if (grade && (grade !== sub.grade || comment !== sub.comment)) notifyGrade(sub.id);
   // A comment without a grade asks the student to fix something.

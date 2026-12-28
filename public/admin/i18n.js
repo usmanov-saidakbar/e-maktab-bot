@@ -172,6 +172,7 @@ export const WORDS = {
   "forbidden": "Bunga ruxsatingiz yo‘q",
   "unauthorized": "Qayta kiring",
   "not_submitted": "Vazifa hali topshirilmagan",
+  "comment_required": "Nimani tuzatish kerakligini yozing",
   "bad_grade": "Baho 1 dan 5 gacha bo‘lishi kerak",
   "not_finished": "Test hali tugatilmagan",
   "bad_points": "Ball noto‘g‘ri",
