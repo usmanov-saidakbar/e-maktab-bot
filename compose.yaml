@@ -1,0 +1,22 @@
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    init: true
+    env_file: .env
+    environment:
+      PORT: "3000"
+      DATA_DIR: /app/data
+      TZ: ${TIMEZONE:-Asia/Tashkent}
+    ports:
+      - "${HOST_PORT:-3000}:3000"
+    volumes:
+      - school-data:/app/data
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/assets/dom.js"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+volumes:
+  school-data:
