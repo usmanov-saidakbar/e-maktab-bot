@@ -470,6 +470,13 @@ test('edits to a test that a student has just started are refused, not dropped',
   assert.deepEqual([saved.status, saved.data.error], [409, 'test_locked']);
 });
 
+test('saving a test answers with what still needs fixing', async () => {
+  const id = await newTest(ONE);
+  const put = async (questions) => (await web(teacher, `/api/admin/tests/${id}`, { method: 'PUT', body: { title: 'Sinov testi', subject_id: math, questions } })).data.problems;
+  assert.deepEqual((await put([{ ...ONE[0], correct: [] }])).map((p) => p.n), [1]);
+  assert.deepEqual(await put(ONE), []);
+});
+
 test('sending again counts only students who get the link, and a retake is announced', async () => {
   const id = await newTest([0.1, 0.2].map((points) => ({ ...ONE[0], points })));
   assert.equal((await sendTo5(id)).data.notified, 2);

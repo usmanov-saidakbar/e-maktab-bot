@@ -320,7 +320,7 @@ api.get('/tests/:id', (req, res) => res.json(testDetail(req.teacher, req.params.
 
 api.put('/tests/:id', (req, res) => {
   updateTest(req.teacher, req.params.id, req.body);
-  res.json({ ok: true });
+  res.json({ ok: true, problems: testDetail(req.teacher, req.params.id).problems });
 });
 
 api.post('/tests/:id/copy', (req, res) => res.json({ id: copyTest(req.teacher, req.params.id) }));
