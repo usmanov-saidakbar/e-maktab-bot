@@ -1,6 +1,6 @@
 // The page where a student solves a test. The secret token in the link identifies them.
 import express from 'express';
-import { get, run, now } from './db.js';
+import { get, run, now, getSetting } from './db.js';
 import { fail } from './errors.js';
 import { loadQuestions, deadlineOf, finishAttempt } from './quiz.js';
 import { notifyTestFinished } from './notify.js';
@@ -41,6 +41,7 @@ function info(req) {
     status,
     student: student.name,
     class: student.class,
+    bot: getSetting('bot_username', ''),
     title: test.title,
     subject: test.subject,
     question_count: questions.length,

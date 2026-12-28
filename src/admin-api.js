@@ -1,5 +1,6 @@
 import express from 'express';
 import multer from 'multer';
+import QRCode from 'qrcode';
 import { config } from './config.js';
 import { all, get, run, insert, tx, now, getSetting, setSetting } from './db.js';
 import { fail } from './errors.js';
@@ -77,11 +78,16 @@ api.get('/me', (req, res) => {
   const t = req.teacher;
   res.json({
     id: t.id, name: t.name, username: t.username, role: t.role,
-    classes: classesOf(t),
+    classes: classesOf(t).map((c) => ({
+      ...c,
+      reachable: get("SELECT COUNT(*) n FROM students WHERE class_id=? AND status='active' AND tg_id IS NOT NULL", c.id).n,
+    })),
     subjects: all('SELECT * FROM subjects ORDER BY name'),
     access: accessOf(t),
     botUsername: getSetting('bot_username', ''),
     publicUrl: config.publicUrl,
+    defaultPassword: isRoot(t) && config.adminPassword === 'admin',
+    waiting: waitingCounts(t),
   });
 });
 
@@ -94,6 +100,13 @@ api.post('/password', (req, res) => {
 });
 
 api.get('/overview', (req, res) => res.json(overview(req.teacher)));
+
+// Students scan this to open the bot.
+api.get('/bot-qr.svg', async (req, res) => {
+  const username = getSetting('bot_username', '');
+  if (!username) fail(404, 'not_found');
+  res.type('image/svg+xml').send(await QRCode.toString(`https://t.me/${username}`, { type: 'svg', margin: 1, color: { dark: '#22225d' } }));
+});
 
 // The personal key that lets this teacher's Claude work on their behalf.
 api.get('/token', (req, res) => res.json({ exists: hasToken(req.teacher) }));
