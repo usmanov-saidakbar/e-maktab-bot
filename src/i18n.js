@@ -15,6 +15,7 @@ const S = {
   chooseSubject: 'Fanni tanlang:',
   noHomework: 'Hozircha uy vazifasi yo‘q.',
   chooseHomework: '{subject} — vazifani tanlang:',
+  noDeadline: 'belgilanmagan',
   due: 'Muddat', teacher: 'O‘qituvchi', grade: 'Baho', comment: 'Izoh',
   st_new: 'topshirilmagan', st_draft: 'yakunlanmagan', st_submitted: 'topshirilgan', st_graded: 'baholangan',
   sendAnswer: '📤 Javob yuborish',

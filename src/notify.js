@@ -20,12 +20,14 @@ export const homeworkInfo = (id) =>
   get(`SELECT h.*, s.name AS subject, tc.name AS teacher FROM homework h
        JOIN subjects s ON s.id=h.subject_id JOIN teachers tc ON tc.id=h.teacher_id WHERE h.id=?`, id);
 
+const deadlineLine = (iso) => `⏰ ${t('due')}: ${iso ? formatDate(iso) : t('noDeadline')}`;
+
 export function homeworkText(hw) {
   return [
     `📘 ${hw.subject}: ${hw.title}`,
     hw.description,
     `${t('teacher')}: ${hw.teacher}`,
-    hw.due_at && `${t('due')}: ${formatDate(hw.due_at)}`,
+    deadlineLine(hw.due_at),
   ].filter(Boolean).join('\n');
 }
 
@@ -79,7 +81,7 @@ export function notifyTest(testId, classIds) {
     const due = get('SELECT due_at FROM test_classes WHERE test_id=? AND class_id=?', testId, s.class_id)?.due_at;
     const extra = [
       test.time_limit_min && t('minutes', { n: test.time_limit_min }),
-      due && `${t('due')}: ${formatDate(due)}`,
+      deadlineLine(due),
     ].filter(Boolean).map((x) => `\n${x}`).join('');
     enqueue(() =>
       sendLink(s.tg_id, t('newTest', { title: test.title, count, extra }), t('startTest'), testUrl(attempt.token)));
