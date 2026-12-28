@@ -5,10 +5,10 @@ const gradeLink = (w) => `#/homework/${w.homework_id}/grade/${w.submission_id}`;
 
 function waitingPanel(d) {
   if (!d.to_grade) {
-    return h('section', { class: 'waiting done' }, icon('circle-check', 30), h('div', {},
+    return h('section', { class: 'waiting done' }, icon(d.homework ? 'circle-check' : 'book-open', 30), h('div', {},
       h('h2', {}, d.homework ? T('Everything is graded') : T('No homework yet')),
       h('p', { class: 'muted' }, d.homework ? T('New answers will appear here.') : T('Give the first homework: students get it in Telegram at once.'))),
-    state.me.classes.length > 0 && linkButton('plus', T('New homework'), '#/homework/new', 'primary'));
+    linkButton('plus', T('New homework'), '#/homework/new', 'primary'));
   }
   return h('section', { class: 'waiting' },
     h('div', { class: 'waiting-head' }, h('strong', {}, d.to_grade), h('h2', {}, T('answers wait for a grade')),
@@ -47,6 +47,7 @@ export async function home() {
   const { me } = state;
   const stat = (value, label, href) => h('a', { class: 'stat', href }, h('b', { class: 'num' }, value), h('span', {}, label));
   const classes = d.classes.filter((c) => c.students > 0);
+  const steps = firstSteps(d);
   return [
     pageHead(longToday(), { sub: me.name }),
     me.defaultPassword && h('p', { class: 'notice bad' }, icon('triangle-alert'), h('span', {}, h('b', {}, T('The admin password is still “admin”.')), ' ', T('Anyone on this network can sign in. Set ADMIN_PASSWORD in the .env file and restart.'))),
@@ -54,9 +55,9 @@ export async function home() {
     d.pending > 0 && h('p', { class: 'notice mark' }, icon('user-check'), h('span', {}, h('b', {}, T('{n} new students wait for approval.', { n: d.pending })), ' ', h('a', { href: '#/students?status=pending' }, T('Look at them')))),
     h('div', { class: 'columns' },
       h('div', { class: 'stack' },
-        firstSteps(d),
-        waitingPanel(d),
-        h('section', { class: 'stats' },
+        steps,
+        (d.homework > 0 || (!steps && me.classes.length > 0)) && waitingPanel(d),
+        me.classes.length > 0 && h('section', { class: 'stats' },
           stat(dash(d.submit_rate, '%'), T('homework handed in'), '#/homework'),
           stat(dash(d.avg_grade), T('average grade'), '#/students'),
           stat(dash(d.avg_test, '%'), T('average test result'), '#/tests'),
