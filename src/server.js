@@ -37,7 +37,10 @@ async function runBot() {
     try {
       const me = await setupBot();
       // File ids belong to one bot: after switching bots, upload the files again.
-      if (getSetting('bot_username') !== me.username) run('UPDATE homework_files SET tg_file_id=NULL');
+      if (getSetting('bot_username') !== me.username) {
+        run('UPDATE homework_files SET tg_file_id=NULL');
+        setSetting('welcome_photo', '');
+      }
       setSetting('bot_username', me.username);
       console.log(`Bot: https://t.me/${me.username}`);
       return startPolling(handleUpdate, stop.signal);

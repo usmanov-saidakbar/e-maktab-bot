@@ -60,6 +60,20 @@ export async function sendFile(chatId, { filePath, name, fileId }) {
   return msg.document?.file_id;
 }
 
+/** Sends a picture from disk; returns its file_id when Telegram gives one. */
+export async function sendPhoto(chatId, { filePath, fileId, caption }) {
+  if (fileId) {
+    await api('sendPhoto', { chat_id: chatId, photo: fileId, caption });
+    return fileId;
+  }
+  const form = new FormData();
+  form.set('chat_id', String(chatId));
+  form.set('caption', caption);
+  form.set('photo', new Blob([await readFile(filePath)]), 'chortoq.png');
+  const msg = await api('sendPhoto', form);
+  return msg.photo?.at(-1)?.file_id;
+}
+
 export async function downloadFile(fileId) {
   const file = await api('getFile', { file_id: fileId });
   const res = await fetch(`${config.telegramApi}/file/bot${config.botToken}/${file.file_path}`, {

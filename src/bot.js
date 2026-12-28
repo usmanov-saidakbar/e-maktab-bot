@@ -1,8 +1,8 @@
 // The student side of Telegram: registration, homework, answers and test links.
 import path from 'node:path';
-import { config } from './config.js';
-import { all, get, run, insert, now, getSetting } from './db.js';
-import { api, send, downloadFile } from './telegram.js';
+import { config, ROOT } from './config.js';
+import { all, get, run, insert, now, getSetting, setSetting } from './db.js';
+import { api, send, sendPhoto, downloadFile } from './telegram.js';
 import { saveFile, removeFiles } from './files.js';
 import { t, buttonKey } from './i18n.js';
 import { ensureAttempt } from './quiz.js';
@@ -87,8 +87,22 @@ const askClass = (chatId) =>
   send(chatId, t('askClass'),
     inline(chunk(all('SELECT * FROM classes ORDER BY grade, name').map((c) => ({ text: c.name, callback_data: `class:${c.id}` })), 4)));
 
-function startRegistration(tgId) {
+const LOGO = path.join(ROOT, 'public', 'brand', 'telegram.png');
+
+/** The school logo with a short hello. Never blocks registration if it fails. */
+async function greet(chatId) {
+  try {
+    const fileId = await sendPhoto(chatId, { filePath: LOGO, fileId: getSetting('welcome_photo'), caption: t('welcome') });
+    if (fileId) setSetting('welcome_photo', fileId);
+  } catch (err) {
+    console.error('welcome:', err.message);
+    setSetting('welcome_photo', '');
+  }
+}
+
+async function startRegistration(tgId) {
   saveState(tgId, { step: 'phone' });
+  await greet(tgId);
   return askPhone(tgId);
 }
 
