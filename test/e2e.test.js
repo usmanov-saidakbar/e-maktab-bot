@@ -66,7 +66,12 @@ const settle = async () => { await sleep(80); await telegram.flushQueue(); };
 const textsTo = (chat, from = 0) => sent.slice(from).filter((m) => String(m.chat_id) === String(chat)).map((m) => m.text ?? m.method);
 
 let updateId = 0;
-const say = (id, extra) => bot.handleUpdate({ update_id: ++updateId, message: { message_id: updateId, chat: { id, type: 'private' }, from: { id }, ...extra } });
+/** Sends a message as a user and returns its message_id. */
+const say = async (id, extra) => {
+  const messageId = ++updateId;
+  await bot.handleUpdate({ update_id: messageId, message: { message_id: messageId, chat: { id, type: 'private' }, from: { id }, ...extra } });
+  return messageId;
+};
 const press = (id, data) => bot.handleUpdate({ update_id: ++updateId, callback_query: { id: String(updateId), from: { id }, data } });
 const photo = (id, key) => say(id, { photo: [{ file_id: key, file_unique_id: key, file_size: 100 }] });
 
@@ -301,6 +306,46 @@ test('answering a homework that was just deleted gets a clear reply', async () =
   await web(teacher, `/api/admin/homework/${id}`, { method: 'DELETE' });
   await photo(STUDENT5, 'late-photo');
   assert.match(textsTo(STUDENT5).at(-1), /o‘chirilgan/);
+});
+
+test('delete takes back only the last thing, and removes it from the chat', async () => {
+  const body = new FormData();
+  body.set('title', 'O‘chirish sinovi');
+  body.set('subject_id', math);
+  body.set('description', 'x');
+  body.append('class_ids', class5);
+  const { id } = (await web(teacher, '/api/admin/homework', { method: 'POST', body })).data;
+  const mine = async () => (await web(teacher, `/api/admin/homework/${id}`)).data.students.find((s) => s.name === 'Ali Valiyev');
+  const deletedMessages = (from) => sent.slice(from).filter((m) => m.method === 'deleteMessage').map((m) => m.message_id);
+  const undo = async (label = '🗑 Oxirgisini o‘chirish') => {
+    const from = sent.length;
+    await say(STUDENT5, { text: label });
+    return deletedMessages(from);
+  };
+
+  const early = await photo(STUDENT5, 'a'); // before choosing the homework
+  await press(STUDENT5, `pick:${id}`);
+  const second = await photo(STUDENT5, 'b');
+  const note = await say(STUDENT5, { text: 'ikkinchi betga qarang' });
+
+  assert.deepEqual(await undo(), [note]);
+  assert.equal((await mine()).note, '');
+  assert.equal((await mine()).files.length, 2);
+
+  assert.deepEqual(await undo('🗑 O‘chirish'), [second], 'the old button label still works');
+  assert.equal((await mine()).files.length, 1);
+
+  const again = await photo(STUDENT5, 'a'); // the same photo sent twice
+  assert.deepEqual(await undo(), [again]);
+  assert.equal((await mine()).files.length, 1, 'the first copy stays');
+
+  assert.deepEqual(await undo(), [early]);
+  assert.equal((await mine()).files.length, 0);
+  assert.equal((await mine()).status, 'draft');
+
+  assert.deepEqual(await undo(), []);
+  assert.match(textsTo(STUDENT5).at(-1), /O‘chiradigan narsa yo‘q/);
+  await say(STUDENT5, { text: '⬅️ Orqaga' });
 });
 
 for (const mode of ['legacy', 'auto']) {
