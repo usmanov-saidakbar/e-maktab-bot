@@ -126,6 +126,9 @@ CREATE TABLE IF NOT EXISTS attempts (
 if (!db.prepare("SELECT 1 FROM pragma_table_info('students') WHERE name='class_since'").get()) {
   db.exec('ALTER TABLE students ADD COLUMN class_since TEXT; UPDATE students SET class_since=created_at;');
 }
+// Contacts a teacher fills in about themselves.
+for (const column of ['phone', 'telegram'])
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('teachers') WHERE name=?").get(column)) db.exec(`ALTER TABLE teachers ADD COLUMN ${column} TEXT`);
 
 db.exec(`
 CREATE INDEX IF NOT EXISTS students_class ON students(class_id);
