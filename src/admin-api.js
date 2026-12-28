@@ -15,6 +15,7 @@ import { overview, waitingCounts, studentsWithStats, studentDetail } from './sta
 import { notifyHomework, notifyGrade, notifyComment, notifyApproved, notifyRetake, formatDate } from './notify.js';
 import {
   text, ids, listHomework, createHomework, homeworkDetail, listTests, testDetail, createTest, updateTest, sendTest, testResults,
+  updateHomework, copyTest,
 } from './services.js';
 import { createToken, hasToken, deleteToken } from './mcp.js';
 import { normalizePhone } from './bot.js';
@@ -178,6 +179,11 @@ api.post('/homework', upload.array('files'), async (req, res) => {
 
 api.get('/homework/:id', (req, res) => res.json(homeworkDetail(req.teacher, req.params.id)));
 
+api.patch('/homework/:id', (req, res) => {
+  updateHomework(req.teacher, req.params.id, req.body);
+  res.json({ ok: true });
+});
+
 api.delete('/homework/:id', async (req, res) => {
   const hw = owned(req.teacher, 'homework', req.params.id);
   const files = [
@@ -283,6 +289,8 @@ api.put('/tests/:id', (req, res) => {
   updateTest(req.teacher, req.params.id, req.body);
   res.json({ ok: true });
 });
+
+api.post('/tests/:id/copy', (req, res) => res.json({ id: copyTest(req.teacher, req.params.id) }));
 
 api.delete('/tests/:id', (req, res) => {
   const test = owned(req.teacher, 'tests', req.params.id);

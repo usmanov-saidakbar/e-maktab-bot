@@ -92,13 +92,28 @@ export function homeworkDetail(t, id) {
   };
 }
 
+export function updateHomework(t, id, body) {
+  const hw = owned(t, 'homework', id);
+  const title = body.title === undefined ? hw.title : text(body.title);
+  if (!title) fail(400, 'title_required');
+  const description = body.description === undefined ? hw.description : text(body.description, 2000);
+  const due = body.due_at === undefined ? hw.due_at : dateOrNull(body.due_at);
+  if (due && due !== hw.due_at && due < now()) fail(400, 'due_in_past');
+  run('UPDATE homework SET title=?, description=?, due_at=? WHERE id=?', title, description, due, hw.id);
+}
+
 // ---- Tests ----
 
 const hasStarted = (testId) => Boolean(get('SELECT 1 FROM attempts WHERE test_id=? AND started_at IS NOT NULL', testId));
 
 function testSummary(test) {
   const questions = loadQuestions(test.id);
+  const assigned = get(`SELECT COUNT(*) n FROM students WHERE status IN ('active','invited')
+    AND class_id IN (SELECT class_id FROM test_classes WHERE test_id=?)`, test.id).n;
+  const average = get('SELECT AVG(100.0 * score / max_score) v FROM attempts WHERE test_id=? AND finished_at IS NOT NULL AND max_score>0', test.id).v;
   return {
+    assigned,
+    avg_percent: average === null ? null : Math.round(average),
     ...test,
     subject: get('SELECT name FROM subjects WHERE id=?', test.subject_id)?.name,
     teacher: get('SELECT name FROM teachers WHERE id=?', test.teacher_id).name,
@@ -135,6 +150,15 @@ export function createTest(t, body) {
       t.id, ...values, now());
     saveQuestions(testId, body.questions || []);
     return testId;
+  });
+}
+
+/** A new unsent copy, e.g. for another class next term or to change a test students already took. */
+export function copyTest(t, id) {
+  const test = owned(t, 'tests', id);
+  return createTest(t, {
+    title: `${test.title} (nusxa)`.slice(0, 200), subject_id: test.subject_id, time_limit_min: test.time_limit_min,
+    show_result: Boolean(test.show_result), questions: loadQuestions(test.id),
   });
 }
 
