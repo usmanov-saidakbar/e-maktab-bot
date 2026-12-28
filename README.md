@@ -56,10 +56,33 @@ the teacher can allow a retake.
 Adding it in claude.ai (web or phone) needs `PUBLIC_URL` to be `https://`; the panel then also shows a connector address.
 That address contains the key, so treat it like a password. Claude can give text homework; attach files in the web panel.
 
+## Put it on a server
+
+Set up for `chortoqschool.duckdns.org`: nginx serves it over HTTPS, with a free Let's Encrypt
+certificate that renews itself.
+
+1. Check that DuckDNS points at the server, and that ports 80 and 443 are open and not used by anything else.
+2. Stop the copy on your computer (`sudo docker compose down`): one bot token, one running copy.
+3. On the server, get the code, run `cp .env.example .env` and set:
+   ```bash
+   BOT_TOKEN=...
+   ADMIN_PASSWORD=...
+   PUBLIC_URL=https://chortoqschool.duckdns.org
+   COMPOSE_PROFILES=server
+   HOST_BIND=127.0.0.1
+   TRUST_PROXY=1
+   ```
+   Choose a strong password: the panel is open to the whole internet and holds pupils' names and phone numbers.
+4. `sudo docker compose up --build -d`. The certificate takes about a minute
+   (`sudo docker compose logs -f certbot nginx`); until then the browser warns about it.
+   If it fails, fix the cause, then `sudo docker compose restart certbot` (otherwise it retries in an hour).
+
+For another domain, change it in `nginx.conf` and at the top of `compose.yaml`.
+
 ## Before real use at school
 
 - **Public address.** With a `192.168…` address, test links open only on the same Wi-Fi, and the address can change.
-  Put the app on a server with a domain and HTTPS, set `PUBLIC_URL=https://your-domain` and `TRUST_PROXY=1`.
+  Put it on a server with a domain and HTTPS (above).
   Over plain HTTP, passwords and Claude keys travel unencrypted.
 - **Who can join.** Anyone who finds the bot can register. Turn on approval in **Sozlamalar** if that matters.
 - **Backup.** Everything (database and files) is in the `school-data` Docker volume:
