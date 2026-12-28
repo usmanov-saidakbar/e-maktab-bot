@@ -162,6 +162,18 @@ test('homework reaches only the chosen class, within the teacher’s rights', as
   await settle();
   assert.ok(sent.slice(from).some((m) => m.method === 'sendDocument' && m.chat_id === String(STUDENT5) && m.document.name === 'вазифа.pdf'));
   assert.deepEqual(textsTo(STUDENT7, from), []);
+  assert.ok(textsTo(STUDENT5, from).some((x) => x.includes('⏰ Muddat: belgilanmagan')));
+});
+
+test('the message carries the deadline when there is one', async () => {
+  const from = sent.length;
+  const due = new Date(Date.now() + 3 * 86_400_000).toISOString();
+  const made = await web(teacher, '/api/admin/homework', {
+    method: 'POST', body: { title: 'Muddatli', description: 'x', subject_id: math, due_at: due, class_ids: [class5] },
+  });
+  await settle();
+  assert.match(textsTo(STUDENT5, from).join('\n'), /⏰ Muddat: \d\d\.\d\d\.\d{4}, \d\d:\d\d/);
+  await web(teacher, `/api/admin/homework/${made.data.id}`, { method: 'DELETE' });
 });
 
 test('photos and files sent one by one become one answer', async () => {
@@ -526,6 +538,35 @@ test('an answer sent back for fixing can be handed in again', async () => {
   await say(STUDENT5, { text: 'yechimi' });
   await say(STUDENT5, { text: '✅ Tayyor' });
   assert.deepEqual([(await mine()).status, (await mine()).note], ['submitted', 'birinchi javob\nyechimi']);
+});
+
+test('the administrator can change their own name, and students see it', async () => {
+  const rename = (cookie, name) => web(cookie, '/api/admin/me', { method: 'PATCH', body: { name } });
+  assert.equal((await rename(root, 'ab')).status, 400);
+  assert.equal((await rename(root, '  Karim Aliyev ')).status, 200);
+  assert.equal((await web(root, '/api/admin/me')).data.name, 'Karim Aliyev');
+  const from = sent.length;
+  const made = await web(root, '/api/admin/homework', {
+    method: 'POST', body: { title: 'Yangi', description: 'x', subject_id: math, class_ids: [class5] },
+  });
+  await settle();
+  assert.ok(textsTo(STUDENT5, from).some((x) => x.includes('O‘qituvchi: Karim Aliyev')));
+  await web(root, `/api/admin/homework/${made.data.id}`, { method: 'DELETE' });
+});
+
+test('every teacher fills in their own phone and Telegram, and the administrator sees them', async () => {
+  const save = (cookie, body) => web(cookie, '/api/admin/me', { method: 'PATCH', body });
+  const about = { name: 'Dilnoza Karimova', phone: '90 123 45 67', telegram: 'https://t.me/dilnoza_k' };
+  assert.equal((await save(teacher, { ...about, phone: 'abc' })).status, 400);
+  assert.equal((await save(teacher, { ...about, telegram: 'ab cd' })).status, 400);
+  assert.equal((await save(null, about)).status, 401);
+  assert.equal((await save(teacher, about)).status, 200);
+  const me = (await web(teacher, '/api/admin/me')).data;
+  assert.deepEqual([me.phone, me.telegram], ['+998901234567', 'dilnoza_k']);
+  const seen = (await web(root, '/api/admin/teachers')).data.find((x) => x.username === 'dilnoza');
+  assert.deepEqual([seen.phone, seen.telegram, seen.password_hash], ['+998901234567', 'dilnoza_k', undefined]);
+  assert.equal((await save(teacher, { name: 'Dilnoza Karimova', phone: '', telegram: '' })).status, 200);
+  assert.equal((await web(teacher, '/api/admin/me')).data.phone, null);
 });
 
 test('guessing one login does not lock out the others', async () => {
