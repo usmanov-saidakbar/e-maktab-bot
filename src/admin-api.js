@@ -11,8 +11,8 @@ import { removeFiles, fullPath } from './files.js';
 import { mergeToPdf } from './pdf.js';
 import { loadQuestions, questionProblems, deadlineOf, sumPoints } from './quiz.js';
 import { extractText, parseTest, templateDocx } from './testimport.js';
-import { overview, studentsWithStats, studentDetail } from './stats.js';
-import { notifyHomework, notifyGrade, notifyApproved } from './notify.js';
+import { overview, waitingCounts, studentsWithStats, studentDetail } from './stats.js';
+import { notifyHomework, notifyGrade, notifyComment, notifyApproved, notifyRetake, formatDate } from './notify.js';
 import {
   text, ids, listHomework, createHomework, homeworkDetail, listTests, testDetail, createTest, updateTest, sendTest, testResults,
 } from './services.js';
@@ -214,6 +214,8 @@ api.patch('/submissions/:id', (req, res) => {
   // No grade means "send it back": the student can add to the answer again.
   run('UPDATE submissions SET grade=?, comment=?, status=? WHERE id=?', grade, comment, grade ? 'graded' : 'submitted', sub.id);
   if (grade && (grade !== sub.grade || comment !== sub.comment)) notifyGrade(sub.id);
+  // A comment without a grade asks the student to fix something.
+  else if (!grade && comment && comment !== sub.comment) notifyComment(sub.id);
   res.json({ ok: true });
 });
 
@@ -326,7 +328,10 @@ api.post('/attempts/:id/points', (req, res) => {
 api.post('/attempts/:id/reset', (req, res) => {
   const attempt = ownAttempt(req.teacher, req.params.id);
   run("UPDATE attempts SET started_at=NULL, finished_at=NULL, answers='{}', awarded='{}', score=NULL, max_score=NULL WHERE id=?", attempt.id);
-  res.json({ ok: true });
+  const deadline = deadlineOf({ ...attempt, started_at: null });
+  const closed = Boolean(deadline && deadline < Date.now()); // the student cannot start until the test is sent with a new deadline
+  if (!closed) notifyRetake(attempt);
+  res.json({ ok: true, closed });
 });
 
 // ---- Root only: teachers, classes, subjects, settings ----

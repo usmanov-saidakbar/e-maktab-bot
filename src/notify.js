@@ -67,13 +67,15 @@ export async function sendLink(chatId, text, label, url) {
 
 export const testUrl = (token) => `${config.publicUrl}/t/${token}`;
 
+/** Returns how many students get the link: those who already finished are left alone. */
 export function notifyTest(testId, classIds) {
   const test = get('SELECT * FROM tests WHERE id=?', testId);
   const count = loadQuestions(testId).length;
-  const students = reachable(classIds);
-  for (const s of students) {
+  let notified = 0;
+  for (const s of reachable(classIds)) {
     const attempt = ensureAttempt(testId, s.id);
     if (attempt.finished_at) continue;
+    notified++;
     const due = get('SELECT due_at FROM test_classes WHERE test_id=? AND class_id=?', testId, s.class_id)?.due_at;
     const extra = [
       test.time_limit_min && t('minutes', { n: test.time_limit_min }),
@@ -82,7 +84,14 @@ export function notifyTest(testId, classIds) {
     enqueue(() =>
       sendLink(s.tg_id, t('newTest', { title: test.title, count, extra }), t('startTest'), testUrl(attempt.token)));
   }
-  return students.length;
+  return notified;
+}
+
+export function notifyRetake(attempt) {
+  const s = get('SELECT * FROM students WHERE id=?', attempt.student_id);
+  if (!s?.tg_id || s.status !== 'active') return;
+  const { title } = get('SELECT title FROM tests WHERE id=?', attempt.test_id);
+  enqueue(() => sendLink(s.tg_id, t('retake', { title }), t('startTest'), testUrl(attempt.token)));
 }
 
 export function notifyTestFinished(attempt) {
@@ -99,6 +108,13 @@ export function notifyGrade(submissionId) {
   if (!row?.tg_id) return;
   const comment = row.comment ? `\n${t('comment')}: ${row.comment}` : '';
   enqueue(() => send(row.tg_id, t('graded', row) + comment));
+}
+
+export function notifyComment(submissionId) {
+  const row = get(`SELECT su.comment, su.homework_id, h.title, st.tg_id FROM submissions su
+    JOIN homework h ON h.id=su.homework_id JOIN students st ON st.id=su.student_id WHERE su.id=?`, submissionId);
+  if (!row?.tg_id) return;
+  enqueue(() => send(row.tg_id, t('teacherComment', row), answerButton(row.homework_id)));
 }
 
 export function notifyApproved(student) {
