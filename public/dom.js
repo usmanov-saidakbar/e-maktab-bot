@@ -12,3 +12,26 @@ export function h(tag, props, ...children) {
   if (tag === 'select' && props?.value !== undefined) el.value = props.value;
   return el;
 }
+
+/** Opens a dialog. `build(close)` returns its content; resolves with what close() was given, or undefined when dismissed. */
+export function openDialog(build, className = '') {
+  return new Promise((resolve) => {
+    let result;
+    const el = h('dialog', { class: className });
+    const close = (value) => { result = value; el.close(); };
+    el.append(...[build(close)].flat(Infinity).filter(Boolean));
+    el.addEventListener('close', () => { el.remove(); resolve(result); });
+    document.body.append(el);
+    el.showModal();
+  });
+}
+
+/** Our own confirm(): some in-app browsers silently answer "no" to the built-in one. */
+export const confirmDialog = ({ title, text, ok, cancel, danger }) =>
+  openDialog((close) => [
+    h('h2', {}, title),
+    text && h('p', { class: 'muted pre', style: 'margin-top:8px' }, text),
+    h('div', { class: 'dialog-buttons' },
+      h('button', { type: 'button', onclick: () => close(false) }, cancel),
+      h('button', { type: 'button', class: danger ? 'danger solid' : 'primary', autofocus: true, onclick: () => close(true) }, ok)),
+  ]).then(Boolean);
