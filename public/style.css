@@ -91,6 +91,7 @@ input[type=checkbox], input[type=radio] { width: 20px; height: 20px; min-height:
 dialog { border: 0; border-radius: 18px; padding: 24px; background: var(--card); color: var(--ink); width: min(460px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: auto; box-shadow: var(--shadow); }
 dialog.wide { width: min(760px, calc(100vw - 32px)); }
 dialog::backdrop { background: rgb(15 15 50 / .5); }
+dialog.plain { position: fixed; top: 20vh; left: 0; right: 0; margin: 0 auto; z-index: 50; display: block; box-shadow: 0 0 0 100vmax rgb(15 15 50 / .5); }
 dialog h2 { font-size: 20px; }
 .dialog-buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; margin-top: 22px; }
 @media (max-width: 520px) { .dialog-buttons > * { flex: 1 1 auto; } }

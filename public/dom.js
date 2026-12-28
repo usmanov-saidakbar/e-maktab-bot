@@ -18,11 +18,13 @@ export function openDialog(build, className = '') {
   return new Promise((resolve) => {
     let result;
     const el = h('dialog', { class: className });
-    const close = (value) => { result = value; el.close(); };
+    const done = () => { el.remove(); resolve(result); };
+    const close = (value) => { result = value; if (el.close) el.close(); else done(); };
     el.append(...[build(close)].flat(Infinity).filter(Boolean));
-    el.addEventListener('close', () => { el.remove(); resolve(result); });
+    el.addEventListener('close', done);
     document.body.append(el);
-    el.showModal();
+    if (el.showModal) el.showModal();
+    else el.classList.add('plain'); // iPhones before iOS 15.4
   });
 }
 
