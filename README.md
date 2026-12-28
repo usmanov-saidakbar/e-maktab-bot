@@ -17,8 +17,16 @@ Root login is `admin`, password `admin` by default. **Change `ADMIN_PASSWORD` in
 
 1. Sign in as `admin` → **O‘qituvchilar** → add teachers and tick which subject they teach in which class.
 2. **Sozlamalar** → add classes such as `5-A` and subjects if needed; decide whether new students need approval.
-3. Give students the bot link shown on the first page. They press Start, share their phone number, type their name
-   and choose a class. Students you add beforehand (one by one or as a list) are recognised by phone number.
+3. Show students the QR code from the first page, or send them the bot link. They press Start, share their phone
+   number, type their name and choose a class. Students you add beforehand (**O‘quvchi qo‘shish**: one by one, or
+   three columns copied from Excel) are recognised by phone number.
+
+## Grading homework
+
+The first page shows how many answers wait; **Baholashni boshlash** opens them one at a time with the photos large.
+Press `1`–`5` and then `Enter`, and the next student opens. `←` `→` move between students, `R` turns a photo,
+`+` `-` zoom. **Tuzatishga qaytarish** sends the answer back with your comment, and the student can hand it in again.
+You can change the text and deadline of homework after sending it; students see the new version in the bot.
 
 ## Who sees what
 
@@ -45,7 +53,9 @@ Javob: Toshkent | Tashkent
 
 `*` marks a correct option; several `*` means several answers. Pictures and Word equations are not imported,
 so write formulas as text (`x^2`). Each student gets a personal link that identifies them and works once;
-the teacher can allow a retake.
+the teacher can allow a retake. Once a student has started, the questions are locked: use **Nusxa yaratish** to change them.
+If a student loses the internet, the answers stay in the phone and are sent when it comes back.
+Results download as a file that Excel opens directly.
 
 ## Claude
 
