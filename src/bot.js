@@ -387,17 +387,18 @@ async function showTests(student) {
   const tests = all(`SELECT t.*, tc.due_at FROM tests t JOIN test_classes tc ON tc.test_id=t.id
                      WHERE tc.class_id=? ORDER BY tc.sent_at DESC LIMIT 15`, student.class_id);
   if (!tests.length) return send(student.tg_id, t('noTests'));
+  const short = (title) => (title.length > 60 ? `${title.slice(0, 59)}…` : title); // Telegram allows 4096 characters
   const lines = [t('yourTests')];
   const buttons = [];
   const links = [];
   for (const test of tests) {
     const attempt = ensureAttempt(test.id, student.id);
-    if (attempt.finished_at) lines.push(`✅ ${test.title}${test.show_result ? ` — ${attempt.score}/${attempt.max_score}` : ''}`);
-    else if (test.due_at && test.due_at < now()) lines.push(`🔒 ${test.title} — ${t('closed')}`);
+    if (attempt.finished_at) lines.push(`✅ ${short(test.title)}${test.show_result ? ` — ${attempt.score}/${attempt.max_score}` : ''}`);
+    else if (test.due_at && test.due_at < now()) lines.push(`🔒 ${short(test.title)} — ${t('closed')}`);
     else {
-      lines.push(`📝 ${test.title}${test.due_at ? ` (${t('due')}: ${formatDate(test.due_at)})` : ''}`);
+      lines.push(`📝 ${short(test.title)}${test.due_at ? ` (${t('due')}: ${formatDate(test.due_at)})` : ''}`);
       buttons.push([{ text: `📝 ${test.title}`, url: testUrl(attempt.token) }]);
-      links.push(`${test.title}: ${testUrl(attempt.token)}`);
+      links.push(`${short(test.title)}: ${testUrl(attempt.token)}`);
     }
   }
   try {
