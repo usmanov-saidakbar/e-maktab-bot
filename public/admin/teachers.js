@@ -57,6 +57,9 @@ export async function teachers() {
     pageHead(T('Teachers'), { actions: add }),
     h('ul', { class: 'cards' }, list.map((x) => h('li', { class: 'panel' },
       h('div', { class: 'label-row' }, h('div', {}, h('h2', {}, x.name), h('p', { class: 'muted' }, x.username)), !x.active && badge(T('disabled'), 'bad'), iconButton('pencil', `${T('Edit')}: ${x.name}`, () => teacherDialog(x))),
+      (x.phone || x.telegram) && h('p', { class: 'small' },
+        x.phone && h('a', { href: `tel:${x.phone}` }, x.phone), x.phone && x.telegram && ' · ',
+        x.telegram && h('a', { href: `https://t.me/${x.telegram}`, target: '_blank', rel: 'noopener' }, `@${x.telegram}`)),
       x.access.length
         ? h('dl', { class: 'teaches' }, [...Map.groupBy(x.access, (a) => a.subject_id)].map(([subjectId, items]) => [
             h('dt', {}, nameOf(state.me.subjects, subjectId)), h('dd', {}, items.map((a) => nameOf(state.me.classes, a.class_id)).join(', '))]))

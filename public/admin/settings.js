@@ -1,4 +1,4 @@
-// Settings: registration, classes, subjects, the Claude connection and the password.
+// Settings: your own details, registration, classes, subjects, the Claude connection and the password.
 import { h, T, icon, api, act, ask, askDelete, toast, state, isRoot, reload, badge, pageHead, button, iconButton, field, check, copyText } from './ui.js';
 
 const section = (title, text, ...content) => h('section', { class: 'setting' }, h('div', {}, h('h2', {}, title), text && h('p', { class: 'muted' }, text)), h('div', {}, content));
@@ -14,6 +14,19 @@ function passwordForm() {
       toast(T('Saved'));
     }),
   }, field(T('Current password'), old), field(T('New password (8+ characters)'), next), h('button', {}, T('Change password')));
+}
+
+function profileForm() {
+  const name = h('input', { required: true, minlength: 3, maxlength: 80, value: state.me.name, autocomplete: 'name' });
+  const phone = h('input', { type: 'tel', maxlength: 30, value: state.me.phone ?? '', autocomplete: 'tel', placeholder: '+998 90 123 45 67' });
+  const telegram = h('input', { maxlength: 100, value: state.me.telegram ? `@${state.me.telegram}` : '', autocapitalize: 'off', spellcheck: 'false', placeholder: '@username' });
+  return h('form', {
+    onsubmit: act(async () => {
+      await api('/me', { method: 'PATCH', body: { name: name.value, phone: phone.value, telegram: telegram.value } });
+      toast(T('Saved'));
+      reload();
+    }),
+  }, field(T('Name'), name), field(T('Phone'), phone), field('Telegram', telegram), h('button', {}, T('Save')));
 }
 
 function nameList(items, path, placeholder) {
@@ -65,7 +78,8 @@ async function claudeBox() {
 export async function settings() {
   const claude = section(T('Connect Claude'), T('After connecting, you can attach a file in Claude and write: “make a test from it and send it to grade 5, math”.'), await claudeBox());
   const password = section(T('Password'), null, passwordForm());
-  if (!isRoot()) return [pageHead(T('Settings')), claude, password];
+  const profile = section(T('About you'), T('Students see only your name. The administrator also sees your phone and Telegram.'), profileForm());
+  if (!isRoot()) return [pageHead(T('Settings')), profile, claude, password];
   const current = await api('/settings');
   const approval = h('input', {
     type: 'checkbox', checked: current.require_approval,
@@ -73,6 +87,7 @@ export async function settings() {
   });
   return [
     pageHead(T('Settings')),
+    profile,
     section(T('Registration'), T('Without approval, anyone who finds the bot can register.'), check(T('New students must be approved by a teacher'), approval)),
     section(T('Classes'), T('A class that already has students or homework cannot be deleted.'), nameList(state.me.classes, 'classes', 'Class name, e.g. 5-A')),
     section(T('Subjects'), null, nameList(state.me.subjects, 'subjects', 'Subject name')),
